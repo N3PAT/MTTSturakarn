@@ -290,56 +290,56 @@ $menu_items = [
         'icon'  => 'fa-user-clock',
         'color' => 'bg-purple',
         'label' => 'เวรของฉัน',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M10 2h4"/><path d="M12 2v3"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#6d4fc2"/><circle cx="32" cy="34" r="17" fill="#fff"/><path d="M32 23v11l8 5" stroke="#6d4fc2" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M26 11h12l-3 7H29z" fill="#fbbf24"/></svg>',
     ],
     [
         'href'  => 'duty_substitutions.php',
         'icon'  => 'fa-address-book',
         'color' => 'bg-green',
         'label' => 'เปลี่ยนเวร',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M17 8l4 4-4 4"/><path d="M21 12h-6"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#059669"/><circle cx="22" cy="22" r="6" fill="#fff"/><path d="M12 38a10 10 0 0 1 20 0z" fill="#fff"/><circle cx="44" cy="22" r="6" fill="#a7f3d0"/><path d="M34 38a10 10 0 0 1 20 0z" fill="#a7f3d0"/><path d="M16 49h32M21 44l-5 5 5 5M43 44l5 5-5 5" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     ],
     [
         'href'  => 'fill.php',
         'icon'  => 'fa-vote-yea',
         'color' => 'bg-orange',
         'label' => 'โหวตกลับบ้าน',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><rect x="6" y="3" width="12" height="9" rx="1.5"/><path d="M3 13h18l-1.5 8h-15z"/><path d="M8 13v3h8v-3"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#f97316"/><rect x="14" y="32" width="36" height="20" rx="4" fill="#fff"/><rect x="22" y="36" width="20" height="4" rx="2" fill="#f97316"/><rect x="23" y="11" width="18" height="22" rx="3" fill="#ffedd5"/><path d="M28 21l3 3 6-7" stroke="#16a34a" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     ],
     [
         'href'  => 'poll.php',
         'icon'  => 'fa-solid fa-square-poll-vertical',
         'color' => 'bg-blue',
         'label' => 'แบบสำรวจ / โพล',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 17v-5"/><path d="M12 17V7"/><path d="M16 17v-3"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#4f46e5"/><rect x="14" y="10" width="36" height="44" rx="5" fill="#fff"/><rect x="24" y="6" width="16" height="9" rx="3" fill="#fbbf24"/><rect x="20" y="34" width="6" height="12" rx="2" fill="#a5b4fc"/><rect x="29" y="25" width="6" height="21" rx="2" fill="#4f46e5"/><rect x="38" y="30" width="6" height="16" rx="2" fill="#34d399"/><rect x="20" y="19" width="24" height="3" rx="1.5" fill="#cbd5e1"/></svg>',
     ],
     [
         'href'  => 'discipline_history.php',
         'icon'  => 'fa-file-alt',
         'color' => 'bg-orange',
         'label' => 'บัตรวินัย',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><circle cx="7" cy="15" r="1.5"/><path d="M12 14h6"/><path d="M12 17h4"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#0284c7"/><rect x="11" y="16" width="42" height="32" rx="5" fill="#fff"/><path d="M11 21a5 5 0 0 1 5-5h32a5 5 0 0 1 5 5v4H11z" fill="#f472b6"/><circle cx="23" cy="36" r="5" fill="#bae6fd"/><rect x="32" y="31" width="15" height="3" rx="1.5" fill="#cbd5e1"/><rect x="32" y="38" width="11" height="3" rx="1.5" fill="#cbd5e1"/></svg>',
     ],
     [
         'href'  => 'fitness.php',
         'icon'  => 'fa-solid fa-heart-pulse',
         'color' => 'bg-green',
         'label' => 'สมรรถภาพร่างกาย',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 7L9 5l-3 7H2"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#e11d48"/><path d="M32 51C12 37 11 21 22 17c5-1.5 9 1 10 5 1-4 5-6.5 10-5 11 4 10 20-10 34z" fill="#fff"/><path d="M15 33h10l4-8 6 15 4-7h10" stroke="#e11d48" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     ],
     [
         'href'  => 'commanders.php',
         'icon'  => 'fa-solid fa-user-tie',
         'color' => 'bg-blue',
         'label' => 'รายนามผู้บังคับบัญชา',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/><path d="M12 11l-1.5 3.5L12 18l1.5-3.5z"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#1e3a8a"/><circle cx="32" cy="23" r="9" fill="#fff"/><path d="M14 54c0-11 8-17 18-17s18 6 18 17z" fill="#fff"/><path d="M29 38h6l-1 4 3 12H27l3-12z" fill="#fbbf24"/></svg>',
     ],
     [
         'href'  => 'feedback.php',
         'icon'  => 'fa-solid fa-envelope',
         'color' => 'bg-purple',
         'label' => 'ข้อเสนอแนะ',
-        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7.5l1.1 2.2 2.4.4-1.7 1.7.4 2.4L12 13l-2.2 1.2.4-2.4-1.7-1.7 2.4-.4z"/></svg>',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#db2777"/><path d="M14 16h36a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H30l-10 9v-9h-6a4 4 0 0 1-4-4V20a4 4 0 0 1 4-4z" fill="#fff"/><path d="M32 21l3 6.2 6.8.9-5 4.7 1.3 6.7-6.1-3.3-6.1 3.3 1.3-6.7-5-4.7 6.8-.9z" fill="#fbbf24"/></svg>',
     ],
 ];
 $nav_items = [
@@ -542,13 +542,9 @@ $profile = [
     /* บริการระบบ: การ์ดขาว + ไอคอนแอปแบบภาพ SVG (จับคู่ตามลิงก์) */
     .menu-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px 4px;margin:0 var(--g);padding:18px 8px;background:#fff;border-radius:20px;box-shadow:var(--shadow)}
     .menu-item{display:flex;flex-direction:column;align-items:center;text-align:center;color:var(--ink);text-decoration:none}
-    .icon-box{display:grid;place-items:center;width:58px;height:58px;margin-bottom:8px;border-radius:18px;color:#fff;box-shadow:0 2px 6px rgba(20,20,43,.15);transition:transform .12s}
-    .icon-box svg{width:28px;height:28px;display:block}
+    .icon-box{width:58px;height:58px;margin-bottom:8px;border-radius:18px;overflow:hidden;background:#e2e8f0;box-shadow:0 2px 6px rgba(20,20,43,.1);transition:transform .12s}
+    .icon-box svg{width:100%;height:100%;display:block}
     .menu-item:active .icon-box{transform:scale(.9)}
-    .icon-box.bg-purple{background:linear-gradient(135deg,#7c5ad6,#503896)}
-    .icon-box.bg-green{background:linear-gradient(135deg,#10b981,#047857)}
-    .icon-box.bg-orange{background:linear-gradient(135deg,#fb923c,#ea580c)}
-    .icon-box.bg-blue{background:linear-gradient(135deg,#38bdf8,#0369a1)}
     .menu-text{font-size:.72rem;font-weight:600;line-height:1.3}
 
 
@@ -657,7 +653,7 @@ $profile = [
         <div class="menu-grid">
           <?php foreach ($menu_items as $menu): ?>
             <a href="<?= e($menu['href']) ?>" class="menu-item">
-              <div class="icon-box <?= e($menu['color']) ?>"><?= $menu['svg'] ?></div>
+              <div class="icon-box"><?= $menu['svg'] ?></div>
               <span class="menu-text"><?= e($menu['label']) ?></span>
             </a>
           <?php endforeach; ?>
