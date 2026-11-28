@@ -542,17 +542,15 @@ $profile = [
     /* บริการระบบ: การ์ดขาว + ไอคอนแอปแบบภาพ SVG (จับคู่ตามลิงก์) */
     .menu-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px 4px;margin:0 var(--g);padding:18px 8px;background:#fff;border-radius:20px;box-shadow:var(--shadow)}
     .menu-item{display:flex;flex-direction:column;align-items:center;text-align:center;color:var(--ink);text-decoration:none}
-    .icon-box{width:58px;height:58px;margin-bottom:8px;border-radius:18px;background:#e2e8f0 center/cover no-repeat;box-shadow:0 2px 6px rgba(20,20,43,.1);transition:transform .12s}
+    .icon-box{display:grid;place-items:center;width:58px;height:58px;margin-bottom:8px;border-radius:18px;color:#fff;box-shadow:0 2px 6px rgba(20,20,43,.15);transition:transform .12s}
+    .icon-box svg{width:28px;height:28px;display:block}
     .menu-item:active .icon-box{transform:scale(.9)}
-    .icon-box i{display:none}
+    .icon-box.bg-purple{background:linear-gradient(135deg,#7c5ad6,#503896)}
+    .icon-box.bg-green{background:linear-gradient(135deg,#10b981,#047857)}
+    .icon-box.bg-orange{background:linear-gradient(135deg,#fb923c,#ea580c)}
+    .icon-box.bg-blue{background:linear-gradient(135deg,#38bdf8,#0369a1)}
     .menu-text{font-size:.72rem;font-weight:600;line-height:1.3}
-    .menu-item[href='duty.php'] .icon-box{background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%236d4fc2'/><circle cx='32' cy='34' r='17' fill='%23fff'/><path d='M32 23v11l8 5' stroke='%236d4fc2' stroke-width='4' stroke-linecap='round' stroke-linejoin='round' fill='none'/><path d='M26 11h12l-3 7H29z' fill='%23fbbf24'/></svg>")}
-    .menu-item[href='fill.php'] .icon-box{background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%23f97316'/><rect x='14' y='32' width='36' height='20' rx='4' fill='%23fff'/><rect x='22' y='36' width='20' height='4' rx='2' fill='%23f97316'/><rect x='23' y='11' width='18' height='22' rx='3' fill='%23ffedd5'/><path d='M28 21l3 3 6-7' stroke='%2316a34a' stroke-width='3.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>")}
-    .menu-item[href='discipline_history.php'] .icon-box{background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%230284c7'/><rect x='11' y='16' width='42' height='32' rx='5' fill='%23fff'/><path d='M11 21a5 5 0 0 1 5-5h32a5 5 0 0 1 5 5v4H11z' fill='%23f472b6'/><circle cx='23' cy='36' r='5' fill='%23bae6fd'/><rect x='32' y='31' width='15' height='3' rx='1.5' fill='%23cbd5e1'/><rect x='32' y='38' width='11' height='3' rx='1.5' fill='%23cbd5e1'/></svg>")}
-    .menu-item[href='duty_substitutions.php'] .icon-box{background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%23059669'/><circle cx='22' cy='22' r='6' fill='%23fff'/><path d='M12 38a10 10 0 0 1 20 0z' fill='%23fff'/><circle cx='44' cy='22' r='6' fill='%23a7f3d0'/><path d='M34 38a10 10 0 0 1 20 0z' fill='%23a7f3d0'/><path d='M16 49h32M21 44l-5 5 5 5M43 44l5 5-5 5' stroke='%23fff' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/></svg>")}
-    .menu-item[href='commanders.php'] .icon-box{background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%231e3a8a'/><circle cx='32' cy='23' r='9' fill='%23fff'/><path d='M14 54c0-11 8-17 18-17s18 6 18 17z' fill='%23fff'/><path d='M29 38h6l-1 4 3 12H27l3-12z' fill='%23fbbf24'/></svg>")}
 
-    .menu-item[href='feedback.php'] .icon-box{background-image:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' fill='%23db2777'/><path d='M14 16h36a4 4 0 0 1 4 4v20a4 4 0 0 1-4 4H30l-10 9v-9h-6a4 4 0 0 1-4-4V20a4 4 0 0 1 4-4z' fill='%23fff'/><path d='M32 21l3 6.2 6.8.9-5 4.7 1.3 6.7-6.1-3.3-6.1 3.3 1.3-6.7-5-4.7 6.8-.9z' fill='%23fbbf24'/></svg>")}
 
     /* news */
     .news-carousel{display:flex;gap:14px;padding:4px var(--g) 10px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;-webkit-overflow-scrolling:touch;scrollbar-width:none}
@@ -659,7 +657,7 @@ $profile = [
         <div class="menu-grid">
           <?php foreach ($menu_items as $menu): ?>
             <a href="<?= e($menu['href']) ?>" class="menu-item">
-              <div class="icon-box"><i class="fas <?= e($menu['icon']) ?>"></i></div>
+              <div class="icon-box <?= e($menu['color']) ?>"><?= $menu['svg'] ?></div>
               <span class="menu-text"><?= e($menu['label']) ?></span>
             </a>
           <?php endforeach; ?>
