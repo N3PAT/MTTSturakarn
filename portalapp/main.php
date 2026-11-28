@@ -285,13 +285,62 @@ function build_news_items(array $announcements): array
 }
 
 $menu_items = [
-    ['href' => 'duty.php',               'icon' => 'fa-user-clock',                  'color' => 'bg-purple', 'label' => 'เวรของฉัน'],
-    ['href' => 'fill.php',               'icon' => 'fa-vote-yea',                    'color' => 'bg-orange', 'label' => 'โหวตกลับบ้าน'],
-    ['href' => 'poll.php',               'icon' => 'fa-solid fa-square-poll-vertical', 'color' => 'bg-blue',   'label' => 'แบบสำรวจ / โพล'],
-    ['href' => 'discipline_history.php', 'icon' => 'fa-file-alt',                    'color' => 'bg-blue',   'label' => 'บัตรวินัย'],
-    ['href' => 'duty_substitutions.php', 'icon' => 'fa-address-book',                'color' => 'bg-green',  'label' => 'เปลี่ยนเวร'],
-    ['href' => 'commanders.php',         'icon' => 'fa-solid fa-user-tie',           'color' => 'bg-green',  'label' => 'รายนามผู้บังคับบัญชา'],
-    ['href' => 'feedback.php',           'icon' => 'fa-solid fa-envelope',           'color' => 'bg-purple', 'label' => 'ข้อเสนอแนะ'],
+    [
+        'href'  => 'duty.php',
+        'icon'  => 'fa-user-clock',
+        'color' => 'bg-purple',
+        'label' => 'เวรของฉัน',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5"/><path d="M10 2h4"/><path d="M12 2v3"/></svg>',
+    ],
+    [
+        'href'  => 'duty_substitutions.php',
+        'icon'  => 'fa-address-book',
+        'color' => 'bg-green',
+        'label' => 'เปลี่ยนเวร',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M17 8l4 4-4 4"/><path d="M21 12h-6"/></svg>',
+    ],
+    [
+        'href'  => 'fill.php',
+        'icon'  => 'fa-vote-yea',
+        'color' => 'bg-orange',
+        'label' => 'โหวตกลับบ้าน',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 12l2 2 4-4"/><rect x="6" y="3" width="12" height="9" rx="1.5"/><path d="M3 13h18l-1.5 8h-15z"/><path d="M8 13v3h8v-3"/></svg>',
+    ],
+    [
+        'href'  => 'poll.php',
+        'icon'  => 'fa-solid fa-square-poll-vertical',
+        'color' => 'bg-blue',
+        'label' => 'แบบสำรวจ / โพล',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 17v-5"/><path d="M12 17V7"/><path d="M16 17v-3"/></svg>',
+    ],
+    [
+        'href'  => 'discipline_history.php',
+        'icon'  => 'fa-file-alt',
+        'color' => 'bg-orange',
+        'label' => 'บัตรวินัย',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M2 10h20"/><circle cx="7" cy="15" r="1.5"/><path d="M12 14h6"/><path d="M12 17h4"/></svg>',
+    ],
+    [
+        'href'  => 'fitness.php',
+        'icon'  => 'fa-solid fa-heart-pulse',
+        'color' => 'bg-green',
+        'label' => 'สมรรถภาพร่างกาย',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 7L9 5l-3 7H2"/></svg>',
+    ],
+    [
+        'href'  => 'commanders.php',
+        'icon'  => 'fa-solid fa-user-tie',
+        'color' => 'bg-blue',
+        'label' => 'รายนามผู้บังคับบัญชา',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/><path d="M12 11l-1.5 3.5L12 18l1.5-3.5z"/></svg>',
+    ],
+    [
+        'href'  => 'feedback.php',
+        'icon'  => 'fa-solid fa-envelope',
+        'color' => 'bg-purple',
+        'label' => 'ข้อเสนอแนะ',
+        'svg'   => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7.5l1.1 2.2 2.4.4-1.7 1.7.4 2.4L12 13l-2.2 1.2.4-2.4-1.7-1.7 2.4-.4z"/></svg>',
+    ],
 ];
 $nav_items = [
     ['href' => 'main.php',    'icon' => 'fa-home', 'label' => 'หน้าหลัก', 'active' => true],
@@ -335,6 +384,7 @@ if ($is_maintenance) {
     .btn-reload:active{transform:scale(.97)}
     .footer{text-align:center;margin-top:auto;padding-top:20px;font-size:.75rem;color:#a16207;line-height:1.6}
     .version{font-size:.7rem;color:#ca8a04}
+    .icon-box svg {width: 28px;height: 28px;display: block;color: #fff;}
   </style>
 </head>
 <body>
