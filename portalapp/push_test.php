@@ -13,13 +13,13 @@ const PT_DELAY_SEC = 15;
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     http_response_code(405);
-    exit(json_encode(['ok' => false]));
+    exit(json_encode(['ok' => false, 'reason' => 'method']));
 }
 $code = trim((string)($_SESSION['student_code'] ?? ''));
 session_write_close();
 if ($code === '') {
     http_response_code(401);
-    exit(json_encode(['ok' => false]));
+    exit(json_encode(['ok' => false, 'reason' => 'login']));
 }
 
 require_once __DIR__ . '/db.php';
@@ -32,11 +32,13 @@ try {
 } catch (Throwable $e) {
     error_log('push_test: ' . $e->getMessage());
     http_response_code(500);
-    exit(json_encode(['ok' => false]));
+    exit(json_encode(['ok' => false, 'reason' => 'server']));
 }
 
 // ตอบกลับทันที แล้วค่อยหน่วงเวลาส่ง
-$body = json_encode(['ok' => (bool)$granted, 'delay' => PT_DELAY_SEC]);
+$body = json_encode($granted
+    ? ['ok' => true, 'delay' => PT_DELAY_SEC]
+    : ['ok' => false, 'reason' => 'wait']);
 header('Content-Length: ' . strlen($body));
 header('Connection: close');
 echo $body;
