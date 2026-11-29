@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mtts-app-v17'; // อัปเดตเวอร์ชันเพื่อเคลียร์แคชเก่าและอัปเดตตัวรับแจ้งเตือน
+const CACHE_NAME = 'mtts-app-v18'; // อัปเดตเวอร์ชันเพื่อเคลียร์แคชเก่าและอัปเดตตัวรับแจ้งเตือน
 
 // รายชื่อไฟล์ที่ต้องการแคชเก็บไว้ใช้ Offline (ถ้าไม่มีให้เว้นว่างไว้)
 const urlsToCache = [];
@@ -76,7 +76,7 @@ self.addEventListener('push', event => {
     icon: 'icon-512x512.png',
     badge: 'icon-512x512.png',
     image: '',
-    url: '/portalapp/main.php',
+    url: 'main.php',
     tag: 'mtts-notification',
     renotify: true,
     requireInteraction: true,
@@ -104,7 +104,7 @@ self.addEventListener('push', event => {
     renotify: payload.renotify !== undefined ? Boolean(payload.renotify) : true, // ให้สั่น/มีเสียงเตือนใหม่
     actions: Array.isArray(payload.actions) ? payload.actions : [], // ปุ่ม Action ที่ส่งมาจาก PHP
     data: {
-      url: payload.url || '/portalapp/main.php',
+      url: payload.url || 'main.php',
       actionUrls: payload.actionUrls && typeof payload.actionUrls === 'object' ? payload.actionUrls : {}
     }
   };
@@ -124,7 +124,7 @@ self.addEventListener('notificationclick', event => {
 
   const notifData = event.notification.data || {};
   const actionName = event.action || '';
-  let rawUrl = notifData.url || '/portalapp/main.php';
+  let rawUrl = notifData.url || 'main.php';
 
   if (actionName && notifData.actionUrls && notifData.actionUrls[actionName]) {
     rawUrl = notifData.actionUrls[actionName];
