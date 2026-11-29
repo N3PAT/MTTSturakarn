@@ -878,10 +878,12 @@ $profile = [
         btn.disabled = true;
         try {
           const res = await fetch('push_test.php', { method: 'POST' });
-          const d = await res.json();
+          const d = await res.json().catch(() => ({}));
           msg.textContent = d.ok
             ? 'ส่งคำสั่งแล้ว: ปัดปิดแอปได้เลย แล้วรอประมาณ 15 วินาที'
-            : 'ทดสอบได้ทุก 1 นาที กรุณารอสักครู่';
+            : (d.reason === 'wait'
+                ? 'ทดสอบได้ทุก 1 นาที กรุณารอสักครู่'
+                : 'ทดสอบไม่สำเร็จ (' + (d.reason || res.status) + ')');
         } catch (_) {
           msg.textContent = 'ทดสอบไม่สำเร็จ ลองใหม่อีกครั้ง';
         }
