@@ -8,10 +8,13 @@
 
 require_once __DIR__ . '/push_lib.php'; // push_send_all($conn, $payload, $studentId)
 @include_once __DIR__ . '/vote_lib.php'; // vote_window()
+if (is_file(__DIR__ . '/duty_core.php')) require_once __DIR__ . '/duty_core.php'; // duty_codes_for_date() — ตารางเวรหมุนเวียน
 
 const NC_COOLDOWN_VOTE = 6 * 3600;    // เตือนโหวตซ้ำได้ทุก 6 ชม.
 const NC_COOLDOWN_DUTY = 12 * 3600;   // เตือนเวรซ้ำได้ทุก 12 ชม.
 const NC_DUTY_DAYS     = [1, 3];      // เตือนเวรล่วงหน้า 1 และ 3 วัน
+const NC_SHIFTS        = ['ผลัดที่ 1', 'ผลัดที่ 2', 'ผลัดที่ 3', 'ผลัดที่ 4'];                 // ต้องตรงกับ duty.php
+const NC_LOCATIONS     = ['จุดที่ 4 อาคารยานยนต์', 'จุดที่ 5 ผฟอ.', 'จุดที่ 6 กศน.', 'จุดที่ 3 โรงรถ บก.หน้า']; // ต้องตรงกับ duty.php
 const NC_QUIET_FROM    = 21;          // cron ไม่ส่งตั้งแต่ 21:00 ...
 const NC_QUIET_TO      = 7;           // ... ถึง 07:00 (เวลาไทย)
 const NC_CRON_EVERY    = 900;         // cron ตรวจจริงทุก 15 นาที (เรียกถี่กว่านี้ก็ไม่ซ้ำ)
@@ -62,14 +65,58 @@ function nc_vote_state(mysqli $db, string $code): array
     return [$voted, $target ?: date('Y-m-d')];
 }
 
+/**
+ * เวรทั้งหมดของวัน $date ตามตารางหมุนเวียน (duty_core.php) รวมการแทนเวรที่อนุมัติแล้ว
+ * ตรรกะเดียวกับ duty.php: slot ที่ i → ผลัด = i div 4, จุด = i mod 4
+ * คืน [รหัสผู้อยู่เวรจริง => ['ผลัดที่ 1 จุดที่ 4 ...', ...]]
+ */
+function nc_duty_day(mysqli $db, string $date): array
+{
+    static $memo = [];
+    if (isset($memo[$date])) return $memo[$date];
+
+    $out = [];
+    if (!function_exists('duty_codes_for_date')) {
+        error_log('reminder_lib: duty_core.php not found');
+        return $memo[$date] = $out;
+    }
+
+    $start = defined('START_DATE') ? START_DATE : DUTY_CORE_START_DATE;
+    $slots = duty_codes_for_date($db, $date, $start);
+
+    $swaps = []; // คนขอแทน => คนไปเข้าแทน (เฉพาะที่อนุมัติแล้ว)
+    foreach (nc_db_all($db,
+        "SELECT requester_code, replacement_code FROM duty_swaps
+         WHERE duty_date = ? AND (status = 'approved' OR status = '1')", 's', [$date]) as $sw) {
+        $swaps[trim((string)$sw['requester_code'])] = trim((string)$sw['replacement_code']);
+    }
+
+    $perShift = count(NC_LOCATIONS);
+    foreach ($slots as $i => $orig) {
+        $orig   = trim((string)$orig);
+        $holder = $orig;
+        $extra  = '';
+        if (isset($swaps[$orig])) { $holder = $swaps[$orig]; $extra = ' (เข้าแทน)'; }
+        if ($holder === '') continue;
+
+        $shiftIdx = intdiv((int)$i, $perShift);
+        $shift    = NC_SHIFTS[$shiftIdx] ?? ('ผลัดที่ ' . ($shiftIdx + 1));
+        $out[$holder][] = $shift . $extra . ' ' . NC_LOCATIONS[(int)$i % $perShift];
+    }
+    return $memo[$date] = $out;
+}
+
+/** เวรของนักเรียนคนนี้ในอีก NC_DUTY_DAYS วัน — รูปแบบแถวเดิม: duty_name, duty_date, days_left */
 function nc_upcoming_duties(mysqli $db, string $code): array
 {
-    $in = implode(',', array_map('intval', NC_DUTY_DAYS));
-    return nc_db_all($db,
-        "SELECT duty_name, duty_date, DATEDIFF(duty_date, CURDATE()) AS days_left
-         FROM student_duties
-         WHERE student_code = ? AND DATEDIFF(duty_date, CURDATE()) IN ($in)
-         ORDER BY duty_date ASC", 's', [$code]);
+    $rows = [];
+    foreach (NC_DUTY_DAYS as $off) {
+        $date = date('Y-m-d', strtotime('+' . (int)$off . ' days'));
+        foreach (nc_duty_day($db, $date)[$code] ?? [] as $label) {
+            $rows[] = ['duty_name' => $label, 'duty_date' => $date, 'days_left' => (int)$off];
+        }
+    }
+    return $rows;
 }
 
 function nc_ensure_log_table(mysqli $db): void
@@ -172,21 +219,24 @@ function nc_run_reminders(mysqli $db): array
         }
     }
 
-    // --- เวร: ใกล้ถึงใน 1 / 3 วัน ---
-    $in = implode(',', array_map('intval', NC_DUTY_DAYS));
-    $duties = nc_db_all($db,
-        "SELECT d.student_code, d.duty_name, d.duty_date, DATEDIFF(d.duty_date, CURDATE()) AS days_left
-         FROM student_duties d
-         WHERE DATEDIFF(d.duty_date, CURDATE()) IN ($in)
-           AND EXISTS (SELECT 1 FROM push_subscriptions p WHERE p.student_id = d.student_code)
-         ORDER BY d.duty_date ASC");
-    foreach ($duties as $d) {
-        if ($budget <= 0) break;
-        $code = trim((string)$d['student_code']);
-        $ref  = $d['duty_date'] . '|' . $d['duty_name'];
-        if (!nc_claim($db, $code, 'duty', $ref, NC_COOLDOWN_DUTY)) continue;
-        try { nc_send_push($db, $code, nc_duty_payload($d)); $out['duty']++; $budget--; }
-        catch (Throwable $e) { error_log('reminder duty ' . $code . ': ' . $e->getMessage()); }
+    // --- เวร: ใกล้ถึงใน 1 / 3 วัน (ตารางหมุนเวียน + แทนเวร) เฉพาะคนที่มี subscription ---
+    $subscribed = [];
+    foreach (nc_db_all($db, "SELECT DISTINCT student_id FROM push_subscriptions WHERE student_id <> ''") as $r) {
+        $subscribed[trim((string)$r['student_id'])] = true;
+    }
+    foreach (NC_DUTY_DAYS as $off) {
+        $date = date('Y-m-d', strtotime('+' . (int)$off . ' days'));
+        foreach (nc_duty_day($db, $date) as $code => $labels) {
+            $code = (string)$code;
+            if (!isset($subscribed[$code])) continue;
+            foreach ($labels as $label) {
+                if ($budget <= 0) break 3;
+                $d = ['duty_name' => $label, 'duty_date' => $date, 'days_left' => (int)$off];
+                if (!nc_claim($db, $code, 'duty', $date . '|' . $label, NC_COOLDOWN_DUTY)) continue;
+                try { nc_send_push($db, $code, nc_duty_payload($d)); $out['duty']++; $budget--; }
+                catch (Throwable $e) { error_log('reminder duty ' . $code . ': ' . $e->getMessage()); }
+            }
+        }
     }
 
     return $out;
