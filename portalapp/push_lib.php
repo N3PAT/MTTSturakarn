@@ -36,7 +36,16 @@ function push_send_all(mysqli $conn, array $payload): array
 
     $subs = fetch_all($conn, "SELECT endpoint, p256dh, auth FROM push_subscriptions
                                WHERE endpoint <> '' AND p256dh <> '' AND auth <> ''");
-    if (!$subs) { return $res; }
+    if (!$subs) {
+        return $res;
+    }
+
+    $payload = array_merge([
+        'icon'               => 'icon-512x512.png',
+        'badge'              => 'icon-512x512.png',
+        'url'                => 'nofitication.php',
+        'requireInteraction' => true,
+    ], $payload);
 
     $webPush = new WebPush(['VAPID' => [
         'subject'    => PUSH_VAPID_SUBJECT,
@@ -46,12 +55,15 @@ function push_send_all(mysqli $conn, array $payload): array
     $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
 
     foreach ($subs as $s) {
-        $p256dh = push_b64u($s['p256dh']);
-        $auth   = push_b64u($s['auth']);
-        if (!push_key_ok($p256dh, 65) || !push_key_ok($auth, 16)) { $res['failed']++; continue; }
+        $p256dh = push_b64u((string)$s['p256dh']);
+        $auth   = push_b64u((string)$s['auth']);
+        if (!push_key_ok($p256dh, 65) || !push_key_ok($auth, 16)) {
+            $res['failed']++;
+            continue;
+        }
         $webPush->queueNotification(
             Subscription::create([
-                'endpoint'        => $s['endpoint'],
+                'endpoint'        => (string)$s['endpoint'],
                 'publicKey'       => $p256dh,
                 'authToken'       => $auth,
                 'contentEncoding' => 'aes128gcm',
@@ -63,7 +75,10 @@ function push_send_all(mysqli $conn, array $payload): array
 
     try {
         foreach ($webPush->flush() as $report) {
-            if ($report->isSuccess()) { $res['sent']++; continue; }
+            if ($report->isSuccess()) {
+                $res['sent']++;
+                continue;
+            }
             $res['failed']++;
             if ($report->isSubscriptionExpired()) {
                 execute_write($conn, 'DELETE FROM push_subscriptions WHERE endpoint = ?', 's', [$report->getEndpoint()]);
@@ -72,6 +87,7 @@ function push_send_all(mysqli $conn, array $payload): array
         }
     } catch (Throwable $e) {
         error_log('push flush: ' . $e->getMessage());
+        throw $e;
     }
     return $res;
 }
@@ -98,20 +114,38 @@ function push_new_announcements(mysqli $conn): int
 
         // จองก่อนส่ง: ถ้า cron กับหน้าแอดมินทำงานพร้อมกัน จะมีแค่ฝั่งเดียวที่ได้ส่ง
         $st = $conn->prepare('UPDATE announcements SET pushed_at = NOW() WHERE id = ? AND pushed_at IS NULL');
+        if (!$st) {
+            error_log('push claim prepare failed: ' . $conn->error);
+            continue;
+        }
         $st->bind_param('i', $id);
         $st->execute();
         $claimed = ($st->affected_rows === 1);
         $st->close();
-        if (!$claimed) { continue; }
+        if (!$claimed) {
+            continue;
+        }
 
-        push_send_all($conn, [
-            'title' => trim((string)$r['title']) ?: 'ประกาศข่าวสาร',
-            'body'  => mb_substr(rich_plain((string)$r['content']), 0, 120),
-            'url'   => 'notification.php',
-            'tag'   => 'announcement-' . $id,
-        ]);
-        $done++;
+        try {
+            push_send_all($conn, [
+                'title' => trim((string)$r['title']) ?: 'ประกาศข่าวสาร',
+                'body'  => mb_substr(rich_plain((string)$r['content']), 0, 120),
+                'url'   => 'nofitication.php',
+                'tag'   => 'announcement-' . $id,
+            ]);
+            $done++;
+        } catch (Throwable $e) {
+            error_log('push_new_announcements #' . $id . ': ' . $e->getMessage());
+            $reset = $conn->prepare('UPDATE announcements SET pushed_at = NULL WHERE id = ?');
+            if ($reset) {
+                $reset->bind_param('i', $id);
+                $reset->execute();
+                $reset->close();
+            }
+        }
     }
-    if ($done && function_exists('apcu_delete')) { apcu_delete('mtts_announcements'); }   // ให้หน้าแจ้งเตือนเห็นประกาศใหม่ทันที
+    if ($done && function_exists('apcu_delete')) {
+        apcu_delete('mtts_announcements'); // ให้หน้าแจ้งเตือนเห็นประกาศใหม่ทันที
+    }
     return $done;
 }
