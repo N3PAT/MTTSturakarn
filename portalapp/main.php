@@ -477,6 +477,7 @@ $profile = [
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>หน้าหลัก - MTTS</title>
+  <link rel="manifest" href="manifest.json">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
@@ -505,6 +506,14 @@ $profile = [
     .loader-spinner{width:34px;height:34px;border-radius:50%;border:4px solid rgba(255,255,255,.25);border-top-color:#fff;animation:spin 1s linear infinite}
 
     /* app bar */
+    .push-banner{display:flex;align-items:center;gap:10px;margin:12px var(--g) 0;padding:10px 12px;border-radius:14px;background:#efeaf9;color:var(--primary);font-size:.82rem;line-height:1.4;box-shadow:var(--shadow)}
+    .push-banner[hidden]{display:none}
+    .push-banner span{flex:1}
+    .push-banner button{font:inherit;border:0;cursor:pointer}
+    #pushBannerBtn{padding:7px 12px;border-radius:999px;background:var(--primary);color:#fff;font-weight:600;white-space:nowrap}
+    #pushBannerBtn[hidden]{display:none}
+    #pushBannerBtn:disabled{opacity:.6}
+    #pushBannerClose{background:transparent;color:var(--mute);font-size:1.2rem;padding:0 4px}
     .top-header{position:sticky;top:0;z-index:40;display:flex;align-items:center;justify-content:space-between;padding:calc(10px + var(--st)) var(--g) 10px;background:rgba(80,56,150,.94);-webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px);color:#fff}
     .header-left{display:flex;align-items:center;gap:12px}
     .school-logo{width:40px;height:40px;border-radius:50%;object-fit:contain;background:#fff;padding:2px}
@@ -613,6 +622,13 @@ $profile = [
     </header>
 
     <main>
+      <div class="push-banner" id="pushBanner" role="status" hidden>
+        <i class="fas fa-bell" aria-hidden="true"></i>
+        <span id="pushBannerMsg"></span>
+        <button type="button" id="pushBannerBtn" hidden></button>
+        <button type="button" id="pushBannerClose" aria-label="ปิด">&times;</button>
+      </div>
+
       <a href="profile.php" class="student-card fade-in-up delay-2" aria-label="โปรไฟล์ของฉัน">
         <img src="<?= e($profile['image']) ?>" alt="Profile" class="profile-img">
         <div class="student-info">
@@ -795,11 +811,21 @@ $profile = [
       });
     }
 
-    /* ---------- 4. Push notification ---------- */
+    /* ---------- 4. Push notification ----------
+       แจ้งเตือนตอนปิด/ปัดแอปทิ้ง ทำงานผ่าน Service Worker + Web Push (เซิร์ฟเวอร์เป็นคนส่ง ไม่ต้องเปิดหน้าเว็บ)
+       - ต้องขอสิทธิ์จาก "การกดของผู้ใช้" (iOS บังคับ / Chrome มือถือไม่เด้งถ้าไม่กด)
+       - iOS ต้องติดตั้งลงหน้าจอโฮมก่อน (iOS 16.4+) */
     function initPush() {
-      if (!('serviceWorker' in navigator && 'PushManager' in window)) return;
+      if (!('serviceWorker' in navigator)) return;
 
       const publicKey = <?= json_encode(VAPID_PUBLIC_KEY) ?>;
+      const banner = $('pushBanner'), msg = $('pushBannerMsg'), btn = $('pushBannerBtn'), closeBtn = $('pushBannerClose');
+      const DISMISS_KEY = 'mtts_push_banner_dismissed';
+
+      const ua = navigator.userAgent || '';
+      const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+      const canPush = 'PushManager' in window && 'Notification' in window;
 
       const urlB64ToUint8Array = (base64String) => {
         const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -808,30 +834,94 @@ $profile = [
         return Uint8Array.from(raw, (c) => c.charCodeAt(0));
       };
 
+      /* ----- แบนเนอร์ ----- */
+      let btnAction = null;
+      const dismissed = () => { try { return sessionStorage.getItem(DISMISS_KEY) === '1'; } catch (_) { return false; } };
+      function showBanner(text, btnText, action) {
+        if (!banner) return;
+        msg.textContent = text;
+        if (btnText) { btn.textContent = btnText; btn.hidden = false; btnAction = action; }
+        else { btn.hidden = true; btnAction = null; }
+        banner.hidden = false;
+      }
+      if (btn) btn.addEventListener('click', () => { if (btnAction) btnAction(); });
+      if (closeBtn) closeBtn.addEventListener('click', () => {
+        banner.hidden = true;
+        try { sessionStorage.setItem(DISMISS_KEY, '1'); } catch (_) {}
+      });
+
+      /* ----- subscription ----- */
       const sendSubscriptionToServer = (subscription) =>
         fetch('save_subscription.php', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(subscription)
         })
-          .then((res) => res.text())
-          .then((data) => console.log('บันทึกแจ้งเตือน:', data))
-          .catch((err) => console.error('เกิดข้อผิดพลาด:', err));
+          .then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.text(); })
+          .then((data) => console.log('บันทึกแจ้งเตือน:', data));
+
+      async function ensureSubscription() {
+        await navigator.serviceWorker.register('sw.js');
+        const reg = await navigator.serviceWorker.ready;
+        let subscription = await reg.pushManager.getSubscription();
+        if (!subscription) {
+          subscription = await reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlB64ToUint8Array(publicKey)
+          });
+        }
+        await sendSubscriptionToServer(subscription); // ซิงก์ทุกครั้ง เผื่อ endpoint เปลี่ยน
+        return subscription;
+      }
+
+      async function runTest() {
+        btn.disabled = true;
+        try {
+          const res = await fetch('push_test.php', { method: 'POST' });
+          const d = await res.json();
+          msg.textContent = d.ok
+            ? 'ส่งคำสั่งแล้ว: ปัดปิดแอปได้เลย แล้วรอประมาณ 15 วินาที'
+            : 'ทดสอบได้ทุก 1 นาที กรุณารอสักครู่';
+        } catch (_) {
+          msg.textContent = 'ทดสอบไม่สำเร็จ ลองใหม่อีกครั้ง';
+        }
+        setTimeout(() => { btn.disabled = false; }, 5000);
+      }
+
+      async function enable() { // เรียกจากการกดปุ่มเท่านั้น
+        try {
+          const permission = await Notification.requestPermission();
+          if (permission !== 'granted') {
+            showBanner('ยังไม่ได้อนุญาตแจ้งเตือน — เปิดสิทธิ์ได้ที่ตั้งค่าของเครื่อง/เบราว์เซอร์', null);
+            return;
+          }
+          await ensureSubscription();
+          showBanner('เปิดแจ้งเตือนเรียบร้อยแล้ว', 'ส่งทดสอบ', runTest);
+        } catch (err) {
+          console.error('Push Registration Error:', err);
+          showBanner('เปิดแจ้งเตือนไม่สำเร็จ ลองใหม่อีกครั้ง', 'ลองใหม่', enable);
+        }
+      }
 
       window.addEventListener('load', async () => {
         try {
-          const permission = await Notification.requestPermission();
-          if (permission !== 'granted') return;
-
-          const reg = await navigator.serviceWorker.register('sw.js');
-          let subscription = await reg.pushManager.getSubscription();
-          if (!subscription) {
-            subscription = await reg.pushManager.subscribe({
-              userVisibleOnly: true,
-              applicationServerKey: urlB64ToUint8Array(publicKey)
-            });
+          if (isIOS && !standalone) {
+            if (!dismissed()) showBanner('iPhone: กดปุ่มแชร์ แล้วเลือก "เพิ่มลงในหน้าจอโฮม" จากนั้นเปิดแอปจากไอคอน จึงจะรับแจ้งเตือนตอนปิดแอปได้', null);
+            return;
           }
-          sendSubscriptionToServer(subscription);
+          if (!canPush) return;
+
+          const perm = Notification.permission;
+          if (perm === 'granted') {
+            await ensureSubscription();
+            if (/[?&]pushtest=1(&|$)/.test(location.search)) {
+              showBanner('พร้อมรับแจ้งเตือนตอนปิดแอป — ทดสอบได้', 'ส่งทดสอบ', runTest);
+            }
+          } else if (perm === 'default') {
+            if (!dismissed()) showBanner('เปิดการแจ้งเตือนเพื่อรับเตือนโหวต เวร และประกาศ แม้ปิดแอปอยู่', 'เปิดแจ้งเตือน', enable);
+          } else if (!dismissed()) {
+            showBanner('การแจ้งเตือนถูกบล็อก — เปิดสิทธิ์แจ้งเตือนของแอปนี้ในตั้งค่าเครื่อง', null);
+          }
         } catch (err) {
           console.error('Push Registration Error:', err);
         }
