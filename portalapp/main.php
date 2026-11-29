@@ -874,10 +874,55 @@ $profile = [
       }, 30000);
     }
 
+    /* ---------- 8. แจ้งเตือนเมื่อปิดหน้า / สลับออกจากแอป ---------- */
+    function initNotifyOnClose() {
+      const ENDPOINT    = 'notify_on_close.php';
+      const COOLDOWN_MS = 10 * 60 * 1000;           // กันยิงซ้ำฝั่ง client 10 นาที
+      const LS_KEY      = 'mtts_notify_on_close_ts';
+      const studentCode = <?= json_encode((string)$_SESSION['student_code']) ?>;
+
+      const lastSent = () => { try { return Number(localStorage.getItem(LS_KEY)) || 0; } catch (_) { return 0; } };
+      const markSent = (t) => { try { localStorage.setItem(LS_KEY, String(t)); } catch (_) {} };
+
+      function notifyServer(reason) {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+        const now = Date.now();
+        if (now - lastSent() < COOLDOWN_MS) return;   // visibilitychange + pagehide มักยิงติดกัน
+        markSent(now);
+
+        const body = JSON.stringify({ student_code: studentCode, event: reason, ts: now });
+        let queued = false;
+        try {
+          if (navigator.sendBeacon) {
+            queued = navigator.sendBeacon(ENDPOINT, new Blob([body], { type: 'text/plain;charset=UTF-8' }));
+          }
+        } catch (_) {}
+
+        if (!queued) { // fallback
+          try {
+            fetch(ENDPOINT, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+              body,
+              keepalive: true,
+              credentials: 'same-origin'
+            }).catch(() => {});
+          } catch (_) {}
+        }
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') notifyServer('hidden');
+      });
+      window.addEventListener('pagehide', () => notifyServer('pagehide'));
+    }
+
     /* ---------- Init ---------- */
     initMaintenanceWatch();
     initLoader();
     initPush();
+    initNotifyOnClose();
     document.addEventListener('DOMContentLoaded', () => {
       initImageModal();
       initNewsCarousel();
