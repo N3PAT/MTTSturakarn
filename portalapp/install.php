@@ -163,7 +163,6 @@ h1{font-size:1.4rem;font-weight:700;line-height:1.35;animation:up .6s .35s var(-
     <div class="icon-wrap" id="tilt"><div class="icon"><img src="icon-192x192.png" alt="" width="96" height="96"></div></div>
     <h1 id="appName">แอปพลิเคชัน พัน นร. 1 - MTTS</h1>
     <span class="ver" id="ver">เว็บแอปพลิเคชัน</span>
-    <p class="lead">เปิดจากหน้าจอโฮมได้ทันที และรับการแจ้งเตือนแม้ปิดแอปอยู่</p>
   </header>
 
   <main class="sheet">
