@@ -3,34 +3,79 @@
  * วิธีใช้: เพิ่มบรรทัดนี้ไว้บนสุดของ service worker เดิม (sw.js)
  *     importScripts('push-handler.js');
  */
+
 self.addEventListener('push', function (event) {
   var data = {};
-  try {
-    data = event.data ? event.data.json() : {};
-  } catch (e) {
-    data = { body: event.data ? event.data.text() : '' };
+  if (event.data) {
+    try {
+      data = event.data.json();
+    } catch (e) {
+      data = { body: event.data.text() };
+    }
   }
+
+  var title = data.title || 'MTTS';
+  var targetUrl = data.url || 'nofitication.php';
+  var iconUrl = data.icon || 'icon-512x512.png';
+  var badgeUrl = data.badge || 'icon-512x512.png';
+
   var opts = {
     body: data.body || '',
-    icon: data.icon || 'icon-512x512.png',     // ปรับ path ให้ตรงกับไฟล์ไอคอนจริงของแอป
-    badge: data.badge || 'icon-512x512.png',
-    data: { url: data.url || 'nofitication.php' }
+    icon: iconUrl,
+    badge: badgeUrl,
+    data: {
+      url: targetUrl
+    }
   };
-  if (data.tag) { opts.tag = data.tag; }
-  // iOS/Safari บังคับให้ต้องเด้งแจ้งเตือนทุกครั้งที่ได้รับ push
-  event.waitUntil(self.registration.showNotification(data.title || 'MTTS', opts));
+
+  if (data.tag) {
+    opts.tag = data.tag;
+  }
+  if (typeof data.renotify === 'boolean') {
+    opts.renotify = data.renotify;
+  }
+  if (typeof data.requireInteraction === 'boolean') {
+    opts.requireInteraction = data.requireInteraction;
+  }
+
+  // iOS/Safari และเบราว์เซอร์ทั่วไปต้องเรียก showNotification ภายใน event.waitUntil
+  event.waitUntil(
+    self.registration.showNotification(title, opts)
+  );
 });
 
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
-  var target = new URL((event.notification.data && event.notification.data.url) || 'notification.php',
-                       self.registration.scope).href;
+
+  var rawUrl = (event.notification.data && event.notification.data.url) || 'nofitication.php';
+  var targetUrl = new URL(rawUrl, self.registration.scope);
+  var targetHref = targetUrl.href;
+
   event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
-      for (var i = 0; i < list.length; i++) {
-        if (list[i].url === target && 'focus' in list[i]) { return list[i].focus(); }
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clientList) {
+      for (var i = 0; i < clientList.length; i++) {
+        var client = clientList[i];
+        try {
+          var clientUrl = new URL(client.url);
+          if (clientUrl.pathname === targetUrl.pathname && 'focus' in client) {
+            if (client.url !== targetHref && 'navigate' in client) {
+              return client.navigate(targetHref).then(function (navClient) {
+                return navClient ? navClient.focus() : client.focus();
+              });
+            }
+            return client.focus();
+          }
+        } catch (err) {
+          if (client.url === targetHref && 'focus' in client) {
+            return client.focus();
+          }
+        }
       }
-      return self.clients.openWindow(target);
+
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetHref);
+      }
+      return null;
     })
   );
 });
