@@ -1,117 +1,157 @@
 <?php
 /**
- * poll_lib.php — ฟังก์ชันกลางของระบบโหวตโพล ("โหวตหน่อย")
- * ใช้ร่วมกันโดย poll.php (นักเรียน) และ admin_polls.php (แอดมิน)
- * ต้อง require หลัง db.php (ต้องมี $conn เป็น mysqli)
+ * push_lib.php — ส่ง Web Push ถึงอุปกรณ์ที่ subscribe ไว้ (ถึงแม้ปิดแอป/ปิดหน้าเว็บอยู่)
+ *
+ * ต้องติดตั้ง:  composer require minishlink/web-push   และตั้งค่าใน push_config.php
+ * ฟังก์ชันหลัก: push_new_announcements($conn)  — ส่งประกาศใหม่ที่ยังไม่เคยส่ง (เรียกซ้ำกี่รอบก็ไม่ส่งซ้ำ)
  */
 
-/** วันที่-เวลาแบบไทยสั้น เช่น "30 พ.ย. 2569 16:00 น." */
-function poll_thai_datetime(?string $dt): string
+require_once __DIR__ . '/vendor/autoload.php';
+require_once __DIR__ . '/push_config.php';
+require_once __DIR__ . '/notification_lib.php';
+require_once __DIR__ . '/rich_content.php';
+
+use Minishlink\WebPush\Subscription;
+use Minishlink\WebPush\WebPush;
+
+/* คีย์จากเบราว์เซอร์อาจเป็น base64 ธรรมดาหรือ base64url → แปลงเป็น base64url */
+function push_b64u(string $s): string
 {
-    if (!$dt) return '';
-    $ts = strtotime($dt);
-    if (!$ts) return '';
-    $m = ['', 'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
-    return date('j', $ts) . ' ' . $m[(int)date('n', $ts)] . ' ' . ((int)date('Y', $ts) + 543) . ' ' . date('H:i', $ts) . ' น.';
+    return strtr(rtrim(trim($s), '='), '+/', '-_');
 }
 
-/** โพลยังเปิดรับโหวตอยู่ไหม (สถานะ open และยังไม่เลยเวลาปิด) */
-function poll_is_open(array $p): bool
+function push_key_ok(string $b64u, int $bytes): bool
 {
-    if (($p['status'] ?? '') !== 'open') return false;
-    if (!empty($p['closes_at']) && strtotime((string)$p['closes_at']) <= time()) return false;
-    return true;
+    $raw = base64_decode(strtr($b64u, '-_', '+/') . str_repeat('=', (4 - strlen($b64u) % 4) % 4), true);
+    return $raw !== false && strlen($raw) === $bytes;
 }
 
-/** ข้อความอธิบายจำนวนที่เลือกได้ */
-function poll_choice_text(int $max): string
+/* ส่งข้อความเดียวถึงทุกเครื่องที่ subscribe (หรือเฉพาะ $studentId ถ้าระบุ) — คืนสถิติ และลบ subscription ที่หมดอายุ (404/410) ให้อัตโนมัติ */
+function push_send_all(mysqli $conn, array $payload, ?string $studentId = null): array
 {
-    if ($max === 1) return 'เลือกได้ข้อเดียว';
-    if ($max === 0) return 'เลือกได้หลายข้อ';
-    return 'เลือกได้สูงสุด ' . $max . ' ข้อ';
-}
-
-function poll_pct(int $count, int $base): int
-{
-    return $base > 0 ? (int)round($count * 100 / $base) : 0;
-}
-
-function poll_len(string $s): int
-{
-    return function_exists('mb_strlen') ? mb_strlen($s, 'UTF-8') : strlen($s);
-}
-
-/**
- * ดึงโพลพร้อมตัวเลือกและคะแนน
- *  - $student_code : ถ้าระบุ จะใส่ 'mine' = id ตัวเลือกที่คนนี้โหวตไว้
- *  - $only_id      : ดึงเฉพาะโพลเดียว
- * คืน array ของโพล (เปิดอยู่มาก่อน แล้วเรียงใหม่สุดก่อน)
- */
-function poll_fetch(mysqli $conn, ?string $student_code = null, ?int $only_id = null, int $limit = 30): array
-{
-    $sql = 'SELECT id, title, description, max_choices, status, closes_at, created_at FROM polls';
-    if ($only_id !== null) {
-        $sql .= ' WHERE id = ' . (int)$only_id;
+    $res = ['sent' => 0, 'failed' => 0, 'removed' => 0];
+    if (strlen(PUSH_VAPID_PUBLIC) < 80 || strlen(PUSH_VAPID_PRIVATE) < 40) {
+        throw new RuntimeException('ยังไม่ได้ตั้งค่าคีย์ VAPID ใน push_config.php');
     }
-    $sql .= " ORDER BY (status = 'open') DESC, created_at DESC, id DESC LIMIT " . (int)$limit;
 
-    $polls = [];
-    $res = $conn->query($sql);
-    while ($r = $res->fetch_assoc()) {
+    if ($studentId !== null) {
+        $subs = fetch_all($conn, "SELECT endpoint, p256dh, auth FROM push_subscriptions
+                                   WHERE student_id = ? AND endpoint <> '' AND p256dh <> '' AND auth <> ''",
+                          's', [$studentId]);
+    } else {
+        $subs = fetch_all($conn, "SELECT endpoint, p256dh, auth FROM push_subscriptions
+                                   WHERE endpoint <> '' AND p256dh <> '' AND auth <> ''");
+    }
+    if (!$subs) {
+        return $res;
+    }
+
+    $payload = array_merge([
+        'icon'               => 'icon-512x512.png',
+        'badge'              => 'icon-512x512.png',
+        'url'                => 'nofitication.php',
+        'requireInteraction' => true,
+    ], $payload);
+
+    $webPush = new WebPush(['VAPID' => [
+        'subject'    => PUSH_VAPID_SUBJECT,
+        'publicKey'  => PUSH_VAPID_PUBLIC,
+        'privateKey' => PUSH_VAPID_PRIVATE,
+    ]]);
+    $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
+
+    foreach ($subs as $s) {
+        $p256dh = push_b64u((string)$s['p256dh']);
+        $auth   = push_b64u((string)$s['auth']);
+        if (!push_key_ok($p256dh, 65) || !push_key_ok($auth, 16)) {
+            $res['failed']++;
+            continue;
+        }
+        $webPush->queueNotification(
+            Subscription::create([
+                'endpoint'        => (string)$s['endpoint'],
+                'publicKey'       => $p256dh,
+                'authToken'       => $auth,
+                'contentEncoding' => 'aes128gcm',
+            ]),
+            $json,
+            ['TTL' => 86400, 'urgency' => 'high']
+        );
+    }
+
+    try {
+        foreach ($webPush->flush() as $report) {
+            if ($report->isSuccess()) {
+                $res['sent']++;
+                continue;
+            }
+            $res['failed']++;
+            if ($report->isSubscriptionExpired()) {
+                execute_write($conn, 'DELETE FROM push_subscriptions WHERE endpoint = ?', 's', [$report->getEndpoint()]);
+                $res['removed']++;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('push flush: ' . $e->getMessage());
+        throw $e;
+    }
+    return $res;
+}
+
+/* ประกาศที่ยังไม่เคยส่ง (เฉพาะที่สร้างภายใน 1 วัน กันส่งประกาศเก่า ๆ รัว) */
+function push_pending_announcements(mysqli $conn): array
+{
+    $sql = 'SELECT id, title, content FROM announcements
+             WHERE pushed_at IS NULL AND created_at >= (NOW() - INTERVAL 1 DAY)%s
+             ORDER BY id ASC LIMIT 5';
+    try {
+        return fetch_all($conn, sprintf($sql, " AND status = 'active'"));
+    } catch (Throwable $e) {   // ตารางอาจไม่มีคอลัมน์ status
+        return fetch_all($conn, sprintf($sql, ''));
+    }
+}
+
+/* ส่ง push ของประกาศใหม่ — เรียกจาก cron และ/หรือจากหน้าแอดมินหลังบันทึกประกาศ */
+function push_new_announcements(mysqli $conn): int
+{
+    $done = 0;
+    foreach (push_pending_announcements($conn) as $r) {
         $id = (int)$r['id'];
-        $polls[$id] = [
-            'id'            => $id,
-            'title'         => (string)$r['title'],
-            'description'   => (string)($r['description'] ?? ''),
-            'max_choices'   => (int)$r['max_choices'],
-            'status'        => (string)$r['status'],
-            'closes_at'     => $r['closes_at'],
-            'closes_label'  => poll_thai_datetime($r['closes_at']),
-            'created_label' => poll_thai_datetime($r['created_at']),
-            'is_open'       => poll_is_open($r),
-            'options'       => [],
-            'total'         => 0,   // จำนวนคนที่โหวต (นับคนเดียวครั้งเดียว)
-            'mine'          => [],
-        ];
-    }
-    if (!$polls) return [];
 
-    $in = implode(',', array_keys($polls)); // เป็น int ทั้งหมด ปลอดภัย
-
-    $res = $conn->query("SELECT id, poll_id, label FROM poll_options WHERE poll_id IN ($in) ORDER BY sort_order, id");
-    while ($r = $res->fetch_assoc()) {
-        $polls[(int)$r['poll_id']]['options'][(int)$r['id']] = ['id' => (int)$r['id'], 'label' => (string)$r['label'], 'count' => 0];
-    }
-
-    $res = $conn->query("SELECT poll_id, option_id, COUNT(*) AS c FROM poll_votes WHERE poll_id IN ($in) GROUP BY poll_id, option_id");
-    while ($r = $res->fetch_assoc()) {
-        $pid = (int)$r['poll_id'];
-        $oid = (int)$r['option_id'];
-        if (isset($polls[$pid]['options'][$oid])) {
-            $polls[$pid]['options'][$oid]['count'] = (int)$r['c'];
+        // จองก่อนส่ง: ถ้า cron กับหน้าแอดมินทำงานพร้อมกัน จะมีแค่ฝั่งเดียวที่ได้ส่ง
+        $st = $conn->prepare('UPDATE announcements SET pushed_at = NOW() WHERE id = ? AND pushed_at IS NULL');
+        if (!$st) {
+            error_log('push claim prepare failed: ' . $conn->error);
+            continue;
         }
-    }
-
-    $res = $conn->query("SELECT poll_id, COUNT(DISTINCT student_code) AS c FROM poll_votes WHERE poll_id IN ($in) GROUP BY poll_id");
-    while ($r = $res->fetch_assoc()) {
-        $polls[(int)$r['poll_id']]['total'] = (int)$r['c'];
-    }
-
-    if ($student_code !== null && $student_code !== '') {
-        $st = $conn->prepare("SELECT poll_id, option_id FROM poll_votes WHERE student_code = ? AND poll_id IN ($in)");
-        $st->bind_param('s', $student_code);
+        $st->bind_param('i', $id);
         $st->execute();
-        $rs = $st->get_result();
-        while ($r = $rs->fetch_assoc()) {
-            $polls[(int)$r['poll_id']]['mine'][] = (int)$r['option_id'];
-        }
+        $claimed = ($st->affected_rows === 1);
         $st->close();
-    }
+        if (!$claimed) {
+            continue;
+        }
 
-    foreach ($polls as &$p) {
-        $p['options'] = array_values($p['options']);
+        try {
+            push_send_all($conn, [
+                'title' => trim((string)$r['title']) ?: 'ประกาศข่าวสาร',
+                'body'  => mb_substr(rich_plain((string)$r['content']), 0, 120),
+                'url'   => 'nofitication.php',
+                'tag'   => 'announcement-' . $id,
+            ]);
+            $done++;
+        } catch (Throwable $e) {
+            error_log('push_new_announcements #' . $id . ': ' . $e->getMessage());
+            $reset = $conn->prepare('UPDATE announcements SET pushed_at = NULL WHERE id = ?');
+            if ($reset) {
+                $reset->bind_param('i', $id);
+                $reset->execute();
+                $reset->close();
+            }
+        }
     }
-    unset($p);
-
-    return array_values($polls);
+    if ($done && function_exists('apcu_delete')) {
+        apcu_delete('mtts_announcements'); // ให้หน้าแจ้งเตือนเห็นประกาศใหม่ทันที
+    }
+    return $done;
 }
