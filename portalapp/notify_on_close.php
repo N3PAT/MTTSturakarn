@@ -9,9 +9,6 @@
  * ตอบ 204 เสมอ (sendBeacon ไม่อ่าน response) และไม่เปิดเผยรายละเอียดภายใน
  */
 
-use Minishlink\WebPush\Subscription;
-use Minishlink\WebPush\WebPush;
-
 /* ========== 1. Bootstrap ========== */
 session_start();
 ini_set('display_errors', 0);
@@ -51,9 +48,9 @@ $claimed = trim((string)($data['student_code'] ?? ''));
 if ($claimed !== '' && $claimed !== $code) nc_done(); // ไม่ตรงกับ session = ไม่ทำอะไร
 $event = in_array($data['event'] ?? '', ['hidden', 'pagehide'], true) ? $data['event'] : 'unknown';
 
-require_once 'db.php';
-@include_once 'vote_lib.php'; // vote_window()
-@include_once 'push_lib.php';
+require_once __DIR__ . '/db.php';
+@include_once __DIR__ . '/vote_lib.php'; // vote_window()
+require_once __DIR__ . '/push_lib.php';  // push_send_all($conn, $payload, $studentId)
 
 if (!isset($conn) || !($conn instanceof mysqli)) nc_done();
 $conn->set_charset('utf8mb4');
@@ -141,53 +138,10 @@ function nc_ensure_log_table(mysqli $db): void
         ) CHARACTER SET utf8mb4");
 }
 
-/**
- * ส่ง push ไปทุกอุปกรณ์ของนักเรียนคนนี้
- * ถ้า push_lib.php มีฟังก์ชันส่งอยู่แล้ว ให้แก้ชื่อฟังก์ชันในบรรทัดแรกให้ตรง
- */
+/** ส่ง push ไปทุกอุปกรณ์ของนักเรียนคนนี้ (ใช้ push_send_all ใน push_lib.php แบบระบุ student_id) */
 function nc_send_push(mysqli $db, string $code, array $payload): void
 {
-    if (function_exists('send_push_to_student')) {
-        send_push_to_student($db, $code, $payload);
-        return;
-    }
-
-    // --- fallback: ใช้ minishlink/web-push ตรง ๆ ---
-    if (!class_exists(WebPush::class)) {
-        @require_once __DIR__ . '/vendor/autoload.php';
-    }
-    $pub  = defined('VAPID_PUBLIC_KEY')  ? VAPID_PUBLIC_KEY  : getenv('VAPID_PUBLIC_KEY');
-    $priv = defined('VAPID_PRIVATE_KEY') ? VAPID_PRIVATE_KEY : getenv('VAPID_PRIVATE_KEY');
-    if (!$pub || !$priv) return;
-
-    $subs = nc_db_all($db,
-        "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE student_code = ?", 's', [$code]);
-    if (!$subs) return;
-
-    $webPush = new WebPush(['VAPID' => [
-        'subject'    => 'mailto:admin@example.com', // ← แก้เป็นอีเมลจริง
-        'publicKey'  => $pub,
-        'privateKey' => $priv,
-    ]]);
-    $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
-
-    foreach ($subs as $s) {
-        $webPush->queueNotification(Subscription::create([
-            'endpoint' => $s['endpoint'],
-            'keys'     => ['p256dh' => $s['p256dh'], 'auth' => $s['auth']],
-        ]), $json);
-    }
-    foreach ($webPush->flush() as $report) {
-        if ($report->isSubscriptionExpired()) { // 404/410 = subscription ตายแล้ว ลบทิ้ง
-            $stmt = $db->prepare("DELETE FROM push_subscriptions WHERE endpoint = ?");
-            if ($stmt) {
-                $ep = $report->getEndpoint();
-                $stmt->bind_param('s', $ep);
-                $stmt->execute();
-                $stmt->close();
-            }
-        }
-    }
+    push_send_all($db, $payload, $code);
 }
 
 function nc_payload(string $title, string $body, string $url, string $tag): array
@@ -199,7 +153,6 @@ function nc_payload(string $title, string $body, string $url, string $tag): arra
         'badge' => 'icon-512x512.png',
         'tag'   => $tag,   // tag เดียวกันจะเขียนทับกัน ไม่เด้งซ้อน
         'url'   => $url,
-        'data'  => ['url' => $url],
     ];
 }
 
