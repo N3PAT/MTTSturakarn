@@ -6,7 +6,9 @@
  * ฟังก์ชันหลัก: push_new_announcements($conn)  — ส่งประกาศใหม่ที่ยังไม่เคยส่ง (เรียกซ้ำกี่รอบก็ไม่ส่งซ้ำ)
  */
 
-require_once __DIR__ . '/vendor/autoload.php';
+if (is_file(__DIR__ . '/vendor/autoload.php')) {   // ไม่มี vendor/ ต้องไม่ทำให้หน้าล่ม (500) แต่แจ้งสาเหตุแทน
+    require_once __DIR__ . '/vendor/autoload.php';
+}
 require_once __DIR__ . '/push_config.php';
 require_once __DIR__ . '/notification_lib.php';
 require_once __DIR__ . '/rich_content.php';
@@ -30,6 +32,9 @@ function push_key_ok(string $b64u, int $bytes): bool
 function push_send_all(mysqli $conn, array $payload, ?string $studentId = null): array
 {
     $res = ['sent' => 0, 'failed' => 0, 'removed' => 0];
+    if (!class_exists('Minishlink\\WebPush\\WebPush')) {
+        throw new RuntimeException('ไม่พบไลบรารี minishlink/web-push (โฟลเดอร์ vendor/ ไม่ถูกดีพลอย)');
+    }
     if (strlen(PUSH_VAPID_PUBLIC) < 80 || strlen(PUSH_VAPID_PRIVATE) < 40) {
         throw new RuntimeException('ยังไม่ได้ตั้งค่าคีย์ VAPID ใน push_config.php');
     }
