@@ -39,4 +39,30 @@ foreach (['push_lib.php', 'reminder_lib.php'] as $f) {
 }
 echo class_exists('Minishlink\WebPush\WebPush') ? "[ OK ] คลาส WebPush พร้อมใช้\n" : "[FAIL] ไม่พบคลาส Minishlink\\WebPush\\WebPush (vendor ไม่ครบ)\n";
 echo function_exists('push_send_all') ? "[ OK ] push_send_all มี " . (new ReflectionFunction('push_send_all'))->getNumberOfParameters() . " พารามิเตอร์ (ต้องเป็น 3)\n" : "[FAIL] ไม่มี push_send_all\n";
+
+/* โหมดส่งจริงทันที: push_diag.php?key=...&send=<รหัสนักเรียน> — แสดงผลตอบกลับจริงจาก Google/Apple/Mozilla */
+if (isset($_GET['send'])) {
+    $who = trim((string)$_GET['send']);
+    echo "\n== ส่ง push ทดสอบทันทีให้รหัส $who ==\n";
+    try {
+        $rows = fetch_all($conn, 'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE student_id = ?', 's', [$who]);
+        echo 'พบ subscription ' . count($rows) . " เครื่อง\n";
+        if (!$rows) echo "→ ยังไม่มีเครื่องลงทะเบียนสำหรับรหัสนี้ (เปิดแอปบนมือถือ กดอนุญาตแจ้งเตือนก่อน)\n";
+        $wp = new Minishlink\WebPush\WebPush(['VAPID' => ['subject' => PUSH_VAPID_SUBJECT, 'publicKey' => PUSH_VAPID_PUBLIC, 'privateKey' => PUSH_VAPID_PRIVATE]]);
+        foreach ($rows as $r) {
+            $p = push_b64u((string)$r['p256dh']); $a = push_b64u((string)$r['auth']);
+            echo '- ' . parse_url($r['endpoint'], PHP_URL_HOST) . '  p256dh=' . (push_key_ok($p, 65) ? 'ok' : 'BAD') . ' auth=' . (push_key_ok($a, 16) ? 'ok' : 'BAD') . "\n";
+            $wp->queueNotification(
+                Minishlink\WebPush\Subscription::create(['endpoint' => $r['endpoint'], 'publicKey' => $p, 'authToken' => $a, 'contentEncoding' => 'aes128gcm']),
+                json_encode(['title' => 'ทดสอบ MTTS (diag)', 'body' => 'ถ้าเห็นข้อความนี้ แปลว่า push ถึงเครื่องแล้ว', 'url' => 'main.php', 'tag' => 'mtts-diag'], JSON_UNESCAPED_UNICODE),
+                ['TTL' => 300, 'urgency' => 'high']
+            );
+        }
+        foreach ($wp->flush() as $rep) {
+            $resp = $rep->getResponse();
+            echo ($rep->isSuccess() ? '[ OK ] ' : '[FAIL] ') . 'HTTP ' . ($resp ? $resp->getStatusCode() : '-') . ' ' . $rep->getReason() . "\n";
+            if (!$rep->isSuccess() && $resp) echo '       ' . substr((string)$resp->getBody(), 0, 300) . "\n";
+        }
+    } catch (Throwable $e) { bad(get_class($e) . ': ' . $e->getMessage()); }
+}
 echo "\nจบการตรวจ\n";
