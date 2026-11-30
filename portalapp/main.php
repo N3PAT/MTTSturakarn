@@ -22,6 +22,7 @@ header("Pragma: no-cache");
 header("Expires: 0");
 
 require_once 'db.php';
+require_once 'push_config.php';   // คีย์ VAPID ชุดเดียวกับที่เซิร์ฟเวอร์ใช้เซ็นตอนส่ง push
 @include_once 'vote_lib.php'; // vote_window()
 
 /* ---------- โหมดปิดปรับปรุงระบบ (ใช้ logic เดียวกับ login.php) ---------- */
@@ -818,7 +819,7 @@ $profile = [
     function initPush() {
       if (!('serviceWorker' in navigator)) return;
 
-      const publicKey = <?= json_encode(VAPID_PUBLIC_KEY) ?>;
+      const publicKey = <?= json_encode((defined('PUSH_VAPID_PUBLIC') && PUSH_VAPID_PUBLIC !== '') ? PUSH_VAPID_PUBLIC : VAPID_PUBLIC_KEY) ?>;
       const banner = $('pushBanner'), msg = $('pushBannerMsg'), btn = $('pushBannerBtn'), closeBtn = $('pushBannerClose');
       const DISMISS_KEY = 'mtts_push_banner_dismissed';
 
@@ -864,6 +865,13 @@ $profile = [
         await navigator.serviceWorker.register('sw.js');
         const reg = await navigator.serviceWorker.ready;
         let subscription = await reg.pushManager.getSubscription();
+        // subscription เดิมที่สร้างด้วยคีย์ VAPID คนละชุดกับเซิร์ฟเวอร์ จะถูกปฏิเสธตอนส่ง push → ต้องสมัครใหม่
+        if (subscription && subscription.options && subscription.options.applicationServerKey) {
+          const have = new Uint8Array(subscription.options.applicationServerKey);
+          const want = urlB64ToUint8Array(publicKey);
+          const same = have.length === want.length && have.every((v, i) => v === want[i]);
+          if (!same) { await subscription.unsubscribe(); subscription = null; }
+        }
         if (!subscription) {
           subscription = await reg.pushManager.subscribe({
             userVisibleOnly: true,
