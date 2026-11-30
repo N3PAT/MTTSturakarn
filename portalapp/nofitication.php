@@ -583,7 +583,7 @@ setInterval(function () {
       });
     }).then(function (sub) {
       var k = (sub.toJSON().keys) || {};
-      return fetch('notification.php', {
+      return fetch(location.pathname, {
         method: 'POST', credentials: 'same-origin',
         body: new URLSearchParams({ endpoint: sub.endpoint, p256dh: k.p256dh || '', auth: k.auth || '' })
       });
