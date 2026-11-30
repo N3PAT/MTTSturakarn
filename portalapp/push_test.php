@@ -25,6 +25,15 @@ if ($code === '') {
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/reminder_lib.php'; // nc_claim(), push_send_all()
 
+// ตรวจความพร้อมก่อน เพื่อบอกสาเหตุแทนที่จะเงียบหรือ 500
+$pre = '';
+if (!class_exists('Minishlink\\WebPush\\WebPush'))                          $pre = 'no_vendor';
+elseif (strlen(PUSH_VAPID_PUBLIC) < 80 || strlen(PUSH_VAPID_PRIVATE) < 40)  $pre = 'no_vapid';
+if ($pre !== '') {
+    http_response_code(200);
+    exit(json_encode(['ok' => false, 'reason' => $pre]));
+}
+
 try {
     $conn->set_charset('utf8mb4');
     nc_ensure_log_table($conn);
