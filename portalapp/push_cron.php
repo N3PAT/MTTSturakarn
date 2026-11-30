@@ -1,12 +1,4 @@
 <?php
-/*
- * push_cron.php — ตัวตั้งเวลาส่ง push (ตั้งให้รันทุก 1 นาที)
- *   1) ประกาศใหม่ที่ยังไม่เคยส่ง
- *   2) เตือนโหวตกลับบ้าน / เวรใกล้ถึง ให้ทุกคนที่ subscribe ไว้ (ตรวจจริงทุก 15 นาที, ไม่ส่ง 21:00–07:00)
- *   cron แบบ CLI:   * * * * * php /path/to/push_cron.php
- *   ถ้าโฮสต์ไม่มี CLI: ตั้ง cron/เว็บ cron เรียก  https://โดเมนของคุณ/push_cron.php?key=<PUSH_CRON_TOKEN>
- */
-
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
 require_once __DIR__ . '/db.php';          // ต้องมี $conn (mysqli)
@@ -14,6 +6,7 @@ require_once __DIR__ . '/push_config.php';
 require_once __DIR__ . '/push_lib.php';
 require_once __DIR__ . '/reminder_lib.php';
 
+$isDebug = false;
 if (PHP_SAPI !== 'cli') {
     $token = defined('PUSH_CRON_TOKEN') ? (string)PUSH_CRON_TOKEN : '';
     $providedKey = (string)($_GET['key'] ?? '');
@@ -21,6 +14,7 @@ if (PHP_SAPI !== 'cli') {
         http_response_code(403);
         exit('Forbidden');
     }
+    $isDebug = (($_GET['debug'] ?? '') === '1');
     header('Content-Type: text/plain; charset=utf-8');
 }
 
@@ -42,8 +36,9 @@ try {
             ? 'skipped (' . $r['skipped'] . ')'
             : 'vote=' . (int)$r['vote'] . ' duty=' . (int)$r['duty']) . PHP_EOL;
     } catch (Throwable $e) {
-        error_log('push cron reminders: ' . $e->getMessage());
-        echo 'reminders: error' . PHP_EOL;
+        $detail = $e->getMessage() . ' in ' . basename($e->getFile()) . ':' . $e->getLine();
+        error_log('push cron reminders: ' . $detail);
+        echo 'reminders: error' . ($isDebug ? ' (' . $detail . ')' : '') . PHP_EOL;
     }
 } catch (RuntimeException $e) {
     error_log('push cron config/runtime: ' . $e->getMessage());
