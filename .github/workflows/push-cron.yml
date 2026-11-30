@@ -10,27 +10,28 @@ on:
 jobs:
   push:
     runs-on: ubuntu-latest
+    environment: APP_URL
     steps:
-    - name: Send pending push notifications
-      env:
-        RAW_APP_URL: ${{ secrets.APP_URL || vars.APP_URL }}
-        RAW_KEY: ${{ secrets.PUSH_CRON_TOKEN }}
-      run: |
-        # ล้างช่องว่าง / ขึ้นบรรทัดใหม่ / เครื่องหมายคำพูดที่อาจติดมากับ Secret
-        KEY=$(printf '%s' "$RAW_KEY" | tr -d '\r\n \t"'"'")
-        BASE=$(printf '%s' "$RAW_APP_URL" | tr -d '\r\n \t"'"'")
-        BASE=${BASE%%[?#]*}          # ตัด query/fragment ที่อาจติดมา
-        BASE=${BASE%/}               # ตัด / ท้าย
-        BASE=${BASE%/portalapp/push_cron.php}
-        BASE=${BASE%/portalapp}
-        echo "ความยาว APP_URL=${#BASE} ความยาว token=${#KEY}"
-        [ -n "$BASE" ] || { echo "Secret APP_URL ว่าง"; exit 1; }
-        [ -n "$KEY" ]  || { echo "Secret PUSH_CRON_TOKEN ว่าง"; exit 1; }
+      - name: Send pending push notifications
+        env:
+          RAW_APP_URL: ${{ secrets.APP_URL || vars.APP_URL }}
+          RAW_KEY: ${{ secrets.PUSH_CRON_TOKEN }}
+        run: |
+          # ล้างช่องว่าง / ขึ้นบรรทัดใหม่ / เครื่องหมายคำพูดที่อาจติดมากับ Secret
+          KEY=$(printf '%s' "$RAW_KEY" | tr -d '\r\n \t"'"'")
+          BASE=$(printf '%s' "$RAW_APP_URL" | tr -d '\r\n \t"'"'")
+          BASE=${BASE%%[?#]*}          # ตัด query/fragment ที่อาจติดมา
+          BASE=${BASE%/}               # ตัด / ท้าย
+          BASE=${BASE%/portalapp/push_cron.php}
+          BASE=${BASE%/portalapp}
+          echo "ความยาว APP_URL=${#BASE} ความยาว token=${#KEY}"
+          [ -n "$BASE" ] || { echo "Secret APP_URL ว่าง"; exit 1; }
+          [ -n "$KEY" ]  || { echo "Secret PUSH_CRON_TOKEN ว่าง"; exit 1; }
 
-        code=$(curl -sS --max-time 120 --retry 2 --get \
-          --data-urlencode "key=$KEY" \
-          -o out.txt -w '%{http_code}' \
-          "$BASE/portalapp/push_cron.php")
-        echo "HTTP $code"
-        cat out.txt
-        test "$code" = "200"
+          code=$(curl -sS --max-time 120 --retry 2 --get \
+            --data-urlencode "key=$KEY" \
+            -o out.txt -w '%{http_code}' \
+            "$BASE/portalapp/push_cron.php")
+          echo "HTTP $code"
+          cat out.txt
+          test "$code" = "200"
