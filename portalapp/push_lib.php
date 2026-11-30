@@ -26,16 +26,22 @@ function push_key_ok(string $b64u, int $bytes): bool
     return $raw !== false && strlen($raw) === $bytes;
 }
 
-/* ส่งข้อความเดียวถึงทุกเครื่องที่ subscribe — คืนสถิติ และลบ subscription ที่หมดอายุ (404/410) ให้อัตโนมัติ */
-function push_send_all(mysqli $conn, array $payload): array
+/* ส่งข้อความเดียวถึงทุกเครื่องที่ subscribe (หรือเฉพาะ $studentId ถ้าระบุ) — คืนสถิติ และลบ subscription ที่หมดอายุ (404/410) ให้อัตโนมัติ */
+function push_send_all(mysqli $conn, array $payload, ?string $studentId = null): array
 {
     $res = ['sent' => 0, 'failed' => 0, 'removed' => 0];
     if (strlen(PUSH_VAPID_PUBLIC) < 80 || strlen(PUSH_VAPID_PRIVATE) < 40) {
         throw new RuntimeException('ยังไม่ได้ตั้งค่าคีย์ VAPID ใน push_config.php');
     }
 
-    $subs = fetch_all($conn, "SELECT endpoint, p256dh, auth FROM push_subscriptions
-                               WHERE endpoint <> '' AND p256dh <> '' AND auth <> ''");
+    if ($studentId !== null) {
+        $subs = fetch_all($conn, "SELECT endpoint, p256dh, auth FROM push_subscriptions
+                                   WHERE student_id = ? AND endpoint <> '' AND p256dh <> '' AND auth <> ''",
+                          's', [$studentId]);
+    } else {
+        $subs = fetch_all($conn, "SELECT endpoint, p256dh, auth FROM push_subscriptions
+                                   WHERE endpoint <> '' AND p256dh <> '' AND auth <> ''");
+    }
     if (!$subs) {
         return $res;
     }
