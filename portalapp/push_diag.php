@@ -17,7 +17,8 @@ echo 'PHP ' . PHP_VERSION . "\n";
 strlen(PUSH_VAPID_PUBLIC)  >= 80 ? ok('PUSH_VAPID_PUBLIC ยาว ' . strlen(PUSH_VAPID_PUBLIC)) : bad('PUSH_VAPID_PUBLIC ว่าง/สั้นเกินไป');
 strlen(PUSH_VAPID_PRIVATE) >= 40 ? ok('PUSH_VAPID_PRIVATE ยาว ' . strlen(PUSH_VAPID_PRIVATE)) : bad('PUSH_VAPID_PRIVATE ว่าง/สั้นเกินไป');
 
-foreach (['vendor/autoload.php','push_lib.php','reminder_lib.php','notification_lib.php','rich_content.php','vote_lib.php','duty_core.php','db.php'] as $f) {
+foreach (['vendor/autoload.php','../vendor/autoload.php','../../vendor/autoload.php'] as $f) { is_file(__DIR__ . "/$f") ? ok("พบ $f") : print("[ -- ] ไม่พบ $f\n"); }
+foreach (['push_lib.php','reminder_lib.php','notification_lib.php','rich_content.php','vote_lib.php','duty_core.php','db.php'] as $f) {
     is_file(__DIR__ . "/$f") ? ok("พบไฟล์ $f") : bad("ไม่พบไฟล์ $f");
 }
 
