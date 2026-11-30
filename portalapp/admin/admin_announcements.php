@@ -32,57 +32,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
             $noti_stmt->execute();
             $noti_stmt->close();
 
-            // 1.3 ถ้าสถานะเป็น Active ให้ส่ง Web Push Notification เข้ามือถือผู้ใช้ทุกคน
+            // 1.3 ถ้าสถานะเป็น Active ให้ส่ง Web Push ไปทุกเครื่อง
+            //     ใช้ push_lib (จอง pushed_at กันส่งซ้ำกับ push_cron.php และอ่านคีย์ VAPID จาก Environment)
             if ($status === 'active') {
-                $autoloadPath = __DIR__ . '/../../vendor/autoload.php';
-                if (!file_exists($autoloadPath)) {
-                    $autoloadPath = __DIR__ . '/../vendor/autoload.php';
-                }
-                if (!file_exists($autoloadPath)) {
-                    $autoloadPath = __DIR__ . '/vendor/autoload.php';
-                }
-
-                if (file_exists($autoloadPath)) {
-                    require_once $autoloadPath;
-                    if (class_exists('Minishlink\WebPush\WebPush')) {
-                        $auth = [
-                            'VAPID' => [
-                                'subject'    => 'mailto:natthapatinsangchan@gmail.com',
-                                'publicKey'  => 'BDcVYH88lfTwHxM-yyzWmQzIc6_orJpWxXr156VsSppe-srH4z1gYGz0W6z9I67JHkBkcnnbrwqoLuBZLAzC7HA',
-                                'privateKey' => 'w86Ccb6pIc6w6EMWun3uVj9zfDe0Q-44hA2asE_RUSs',
-                            ],
-                        ];
-                        $webPush = new \Minishlink\WebPush\WebPush($auth);
-                        $sub_res = $conn->query("SELECT id, endpoint, p256dh, auth FROM push_subscriptions");
-                        
-                        if ($sub_res && $sub_res->num_rows > 0) {
-                            $short_content = mb_substr($content, 0, 90, 'UTF-8') . (mb_strlen($content, 'UTF-8') > 90 ? '...' : '');
-                            
-                            $payload = json_encode([
-                                'title' => '📢 ' . $title,
-                                'body'  => $short_content,
-                                'icon'  => 'https://upload.wikimedia.org/wikipedia/commons/2/2c/MTTS_Logo.jpg',
-                                'url'   => '/portalapp/main.php'
-                            ], JSON_UNESCAPED_UNICODE);
-
-                            $failedIds = [];
-                            while ($sub_row = $sub_res->fetch_assoc()) {
-                                $subscription = \Minishlink\WebPush\Subscription::create([
-                                    'endpoint'  => $sub_row['endpoint'],
-                                    'publicKey' => $sub_row['p256dh'],
-                                    'authToken' => $sub_row['auth'],
-                                ]);
-                                $report = $webPush->sendOneNotification($subscription, $payload);
-                                if (!$report->isSuccess() && $report->isSubscriptionExpired()) {
-                                    $failedIds[] = $sub_row['id'];
-                                }
-                            }
-                            if (!empty($failedIds)) {
-                                $idsList = implode(',', array_map('intval', $failedIds));
-                                $conn->query("DELETE FROM push_subscriptions WHERE id IN ($idsList)");
-                            }
-                        }
-                    }
+                try {
+                    require_once __DIR__ . '/../push_lib.php';
+                    push_new_announcements($conn);
+                } catch (Throwable $pushErr) {
+                    error_log('announcement push: ' . $pushErr->getMessage());
                 }
             }
             header("Location: admin_announcements.php?success=1");
