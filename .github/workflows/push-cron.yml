@@ -13,7 +13,7 @@ jobs:
     steps:
     - name: Send pending push notifications
       env:
-        RAW_APP_URL: ${{ secrets.APP_URL }}
+        RAW_APP_URL: ${{ secrets.APP_URL || vars.APP_URL }}
         RAW_KEY: ${{ secrets.PUSH_CRON_TOKEN }}
       run: |
         # ล้างช่องว่าง / ขึ้นบรรทัดใหม่ / เครื่องหมายคำพูดที่อาจติดมากับ Secret
