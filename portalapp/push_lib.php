@@ -6,9 +6,11 @@
  * ฟังก์ชันหลัก: push_new_announcements($conn)  — ส่งประกาศใหม่ที่ยังไม่เคยส่ง (เรียกซ้ำกี่รอบก็ไม่ส่งซ้ำ)
  */
 
-if (is_file(__DIR__ . '/vendor/autoload.php')) {   // ไม่มี vendor/ ต้องไม่ทำให้หน้าล่ม (500) แต่แจ้งสาเหตุแทน
-    require_once __DIR__ . '/vendor/autoload.php';
+// vendor/ อยู่ที่รากของ repo (นอกโฟลเดอร์ portalapp) จึงหาจากหลายระดับ; ไม่พบก็ไม่ให้หน้าล่ม (500) แต่แจ้งสาเหตุแทน
+foreach ([__DIR__ . '/vendor/autoload.php', __DIR__ . '/../vendor/autoload.php', __DIR__ . '/../../vendor/autoload.php'] as $__al) {
+    if (is_file($__al)) { require_once $__al; break; }
 }
+unset($__al);
 require_once __DIR__ . '/push_config.php';
 require_once __DIR__ . '/notification_lib.php';
 require_once __DIR__ . '/rich_content.php';
