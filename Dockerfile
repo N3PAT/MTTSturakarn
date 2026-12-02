@@ -25,6 +25,9 @@ RUN { \
     echo 'memory_limit = 512M'; \
 } > /usr/local/etc/php/conf.d/uploads.ini
 
+# 3.1 เก็บ Session ลงฐานข้อมูล (กันโดนเด้งไป login ใหม่ทุกครั้งที่ deploy)
+RUN echo 'auto_prepend_file = /var/www/html/session_prepend.php' > /usr/local/etc/php/conf.d/session-prepend.ini
+
 # 4. ก๊อปปี้ไฟล์งานทั้งหมดไปไว้ในโฟลเดอร์เว็บ
 COPY . /var/www/html/
 
