@@ -125,7 +125,6 @@ h1{font-size:1.4rem;font-weight:700;line-height:1.35;animation:up .6s .35s var(-
 @keyframes slide{from{opacity:0;transform:translateX(-16px)}}
 @keyframes pop{from{opacity:0;transform:scale(.8)}}
 @keyframes stripes{to{transform:translate(34px,34px)}}
-@keyframes spin{to{transform:rotate(360deg)}}
 @keyframes bob{50%{transform:translateY(-6px)}}
 @keyframes shine{0%{background-position:-150% 0}40%,100%{background-position:250% 0}}
 @keyframes float{0%{opacity:0;transform:translateY(0) scale(.6)}15%{opacity:.9}100%{opacity:0;transform:translateY(-260px) scale(1.2)}}
