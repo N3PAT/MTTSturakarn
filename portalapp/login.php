@@ -91,6 +91,32 @@ function login_clear(mysqli $conn, string $code): void {
     $st->close();
 }
 
+// --- บันทึกประวัติ login ที่ผิดพลาด (ตารางสร้างอัตโนมัติ) ---
+function login_log(mysqli $conn, string $code, string $event, string $detail = ''): void {
+    try {
+        $conn->query("CREATE TABLE IF NOT EXISTS login_fail_log (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            student_code VARCHAR(50) NOT NULL,
+            event VARCHAR(40) NOT NULL,
+            detail VARCHAR(255) DEFAULT NULL,
+            ip VARCHAR(45) NOT NULL,
+            user_agent VARCHAR(255) DEFAULT NULL,
+            created_at DATETIME NOT NULL,
+            INDEX idx_code (student_code),
+            INDEX idx_time (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $ip  = login_ip();
+        $ua  = substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255);
+        $now = date('Y-m-d H:i:s');
+        $st  = $conn->prepare("INSERT INTO login_fail_log (student_code, event, detail, ip, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+        $st->bind_param('ssssss', $code, $event, $detail, $ip, $ua, $now);
+        $st->execute();
+        $st->close();
+    } catch (Throwable $e) {
+        error_log('login_log: ' . $e->getMessage());
+    }
+}
+
 // ==========================================
 // 3. ดึงค่าการตั้งค่าจากฐานข้อมูล
 // ==========================================
@@ -147,6 +173,7 @@ if (isset($_SESSION['student_code'])) {
 // 5. ประมวลผลการ Login
 // ==========================================
 $error = '';
+$show_recover = false;
 $student_code_input = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
@@ -204,7 +231,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
                         exit();
                     } else {
                         login_record_fail($conn, $student_code_input);
-                        $error = 'รหัสประจำตัวหรือรหัสผ่านไม่ถูกต้อง';
+                        // รหัสประจำตัวถูก แต่เลขบัตร/รหัสผ่านไม่ถูก -> บันทึก log และเสนอให้แก้ไข
+                        login_log($conn, $student_code_input, 'wrong_password', 'กรอกยาว ' . strlen($password) . ' ตัว');
+                        $show_recover = true;
+                        $error = 'รหัสประจำตัวถูกต้อง แต่เลขบัตรหรือรหัสผ่านไม่ถูกต้อง';
                     }
                 } else {
                     password_verify($password, '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi'); // กัน timing
@@ -309,6 +339,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
     .btn-submit.active { background-color: var(--primary-color); color: #ffffff; box-shadow: 0 4px 15px rgba(80, 56, 150, 0.3); }
     .btn-submit.active:active { transform: scale(0.98); }
     .alert-error { background-color: #fef2f2; border: 1px solid #fecaca; color: #ef4444; padding: 12px; border-radius: 12px; font-size: 0.85rem; margin-bottom: 20px; text-align: center; }
+    .btn-recover { display: block; margin-top: 10px; padding: 10px 12px; background: #503896; color: #fff !important; border-radius: 20px; text-decoration: none; font-weight: 600; font-size: 0.85rem; }
+    .recover-link { display: block; text-align: center; margin-top: 16px; font-size: 0.85rem; color: var(--primary-color); text-decoration: none; }
     .footer { text-align: center; margin-top: 40px; font-size: 0.75rem; color: var(--text-gray); line-height: 1.6; }
     .version { margin-top: 15px; font-size: 0.7rem; color: #9ca3af; }
 
@@ -384,6 +416,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
           <?php if (!empty($error)): ?>
             <div class="alert-error">
               <i class="fas fa-exclamation-circle me-1"></i> <?= htmlspecialchars($error) ?>
+              <?php if ($show_recover): ?>
+                <a class="btn-recover" href="recover.php?code=<?= urlencode($student_code_input) ?>">แก้ไขเลขบัตร / ตั้งรหัสผ่านใหม่</a>
+              <?php endif; ?>
             </div>
           <?php endif; ?>
 
@@ -404,6 +439,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
             </div>
           </div>
           <button type="submit" class="btn-submit" id="submitBtn">เข้าสู่ระบบ</button>
+          <a class="recover-link" href="recover.php">เข้าสู่ระบบไม่ได้? แก้ไขเลขบัตร / ตั้งรหัสผ่านใหม่</a>
         </form>
 
         <div class="footer">
