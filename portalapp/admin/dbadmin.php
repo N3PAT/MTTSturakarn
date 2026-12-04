@@ -4,14 +4,27 @@ session_set_cookie_params(['httponly'=>true,'samesite'=>'Strict','secure'=>!empt
 session_start();
 header('X-Robots-Tag: noindex'); header('Cache-Control: no-store');
 
-// ===== แก้ 4 บรรทัดนี้ให้ตรงกับ config เดิมของระบบ =====
-define('DB_HOST','localhost'); define('DB_NAME','if0_42434539_mtts');
-define('DB_USER','CHANGE_ME'); define('DB_PASS','CHANGE_ME');
+// ===== ตั้งค่าการเชื่อมต่อ (อ่านจาก environment variable; ห้ามเขียนรหัสผ่านลงในไฟล์) =====
+// ตั้งค่า: DB_HOST, DB_PORT, DB_NAME, DB_USER, DB_PASS, และ (แนะนำ) DB_SSL_CA = path ของไฟล์ ca.pem จาก Aiven
+function envv($k,$d=''){$v=getenv($k);return($v===false||$v==='')?$d:$v;}
+define('DB_HOST',envv('DB_HOST','mtts-mtts.a.aivencloud.com'));
+define('DB_PORT',envv('DB_PORT','15983'));
+define('DB_NAME',envv('DB_NAME','defaultdb'));
+define('DB_USER',envv('DB_USER','avnadmin'));
+define('DB_PASS',envv('DB_PASS','CHANGE_ME'));
+define('DB_SSL_CA',envv('DB_SSL_CA',__DIR__.'/ca.pem'));
 const PER=50;
 
 function h($s){return htmlspecialchars((string)$s,ENT_QUOTES,'UTF-8');}
 function id($n){return '`'.str_replace('`','``',$n).'`';}
-function db(){static $p;if(!$p){$p=new PDO('mysql:host='.DB_HOST.';dbname='.DB_NAME.';charset=utf8mb4',DB_USER,DB_PASS,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);}return $p;}
+function db(){static $p;if(!$p){
+ $o=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_TIMEOUT=>10];
+ if(is_file(DB_SSL_CA)){$o[PDO::MYSQL_ATTR_SSL_CA]=DB_SSL_CA;$o[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT]=true;}
+ else{ // ไม่มี ca.pem: ยังเข้ารหัส SSL แต่ไม่ตรวจใบรับรอง (ควรวาง ca.pem แล้วใช้แบบด้านบน)
+  foreach(['/etc/ssl/certs/ca-certificates.crt','/etc/pki/tls/certs/ca-bundle.crt'] as $f)if(is_file($f)){$o[PDO::MYSQL_ATTR_SSL_CA]=$f;break;}
+  $o[PDO::MYSQL_ATTR_SSL_VERIFY_SERVER_CERT]=false;}
+ $p=new PDO('mysql:host='.DB_HOST.';port='.DB_PORT.';dbname='.DB_NAME.';charset=utf8mb4',DB_USER,DB_PASS,$o);}
+ return $p;}
 $_SESSION['csrf']=$_SESSION['csrf']??bin2hex(random_bytes(16));
 function tok(){return '<input type="hidden" name="csrf" value="'.h($_SESSION['csrf']).'">';}
 
@@ -57,7 +70,7 @@ $P=$_SERVER['REQUEST_METHOD']==='POST';$a=$_POST['a']??'';$msg='';
 // ----- ล็อกอิน -----
 if($P&&$a==='login'){
  if(($_SESSION['lt']??0)>time())$msg='<p class=e>ลองผิดหลายครั้ง กรุณารอ 5 นาที</p>';
- else{$r=null;try{$s=db()->prepare('SELECT username,password FROM admins WHERE username=?');$s->execute([trim($_POST['u']??'')]);$r=$s->fetch(PDO::FETCH_ASSOC);}catch(Exception $e){$msg='<p class=e>เชื่อมต่อฐานข้อมูลไม่ได้ ตรวจค่า DB_* ด้านบนของไฟล์</p>';}
+ else{$r=null;try{$s=db()->prepare('SELECT username,password FROM admins WHERE username=?');$s->execute([trim($_POST['u']??'')]);$r=$s->fetch(PDO::FETCH_ASSOC);}catch(Exception $e){$msg='<p class=e>เชื่อมต่อฐานข้อมูลไม่ได้ ตรวจค่า DB_* (environment) และตาราง admins</p>';}
   if($r&&password_verify($_POST['p']??'',$r['password'])){session_regenerate_id(true);$_SESSION['dba']=$r['username'];$_SESSION['fail']=0;$_SESSION['csrf']=bin2hex(random_bytes(16));header('Location: '.strtok($_SERVER['REQUEST_URI'],'?'));exit;}
   if(!$msg){$msg='<p class=e>ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p>';if(($_SESSION['fail']=($_SESSION['fail']??0)+1)>=5){$_SESSION['lt']=time()+300;$_SESSION['fail']=0;}}}}
 if(!isset($_SESSION['dba'])){shell($msg.'<h3>เข้าสู่ระบบแอดมิน</h3><form method=post><input type=hidden name=a value=login><p><input type=text name=u placeholder="ชื่อผู้ใช้แอดมิน" autocomplete=username><p><input type=password name=p placeholder="รหัสผ่าน" autocomplete=current-password><p><button class=b>เข้าสู่ระบบ</button></form>');exit;}
