@@ -70,7 +70,7 @@ $P=$_SERVER['REQUEST_METHOD']==='POST';$a=$_POST['a']??'';$msg='';
 // ----- ล็อกอิน -----
 if($P&&$a==='login'){
  if(($_SESSION['lt']??0)>time())$msg='<p class=e>ลองผิดหลายครั้ง กรุณารอ 5 นาที</p>';
- else{$r=null;try{$s=db()->prepare('SELECT username,password FROM admins WHERE username=?');$s->execute([trim($_POST['u']??'')]);$r=$s->fetch(PDO::FETCH_ASSOC);}catch(Exception $e){$msg='<p class=e>เชื่อมต่อฐานข้อมูลไม่ได้ ตรวจค่า DB_* (environment) และตาราง admins</p>';}
+ else{$r=null;try{$s=db()->prepare('SELECT username,password FROM admins WHERE username=?');$s->execute([trim($_POST['u']??'')]);$r=$s->fetch(PDO::FETCH_ASSOC);}catch(Exception $e){$msg='<p class=e>เชื่อมต่อฐานข้อมูลไม่ได้ ตรวจค่า DB_* (environment) และตาราง admins'.(envv('DB_DEBUG')==='1'||DB_PASS==='CHANGE_ME'?'<br><code>'.h($e->getMessage()).'</code>':'').'</p>';}
   if($r&&password_verify($_POST['p']??'',$r['password'])){session_regenerate_id(true);$_SESSION['dba']=$r['username'];$_SESSION['fail']=0;$_SESSION['csrf']=bin2hex(random_bytes(16));header('Location: '.strtok($_SERVER['REQUEST_URI'],'?'));exit;}
   if(!$msg){$msg='<p class=e>ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง</p>';if(($_SESSION['fail']=($_SESSION['fail']??0)+1)>=5){$_SESSION['lt']=time()+300;$_SESSION['fail']=0;}}}}
 if(!isset($_SESSION['dba'])){shell($msg.'<h3>เข้าสู่ระบบแอดมิน</h3><form method=post><input type=hidden name=a value=login><p><input type=text name=u placeholder="ชื่อผู้ใช้แอดมิน" autocomplete=username><p><input type=password name=p placeholder="รหัสผ่าน" autocomplete=current-password><p><button class=b>เข้าสู่ระบบ</button></form>');exit;}
