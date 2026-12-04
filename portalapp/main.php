@@ -314,6 +314,13 @@ $menu_items = [
         'label' => 'แบบสำรวจ / โพล',
         'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#4f46e5"/><rect x="14" y="10" width="36" height="44" rx="5" fill="#fff"/><rect x="24" y="6" width="16" height="9" rx="3" fill="#fbbf24"/><rect x="20" y="34" width="6" height="12" rx="2" fill="#a5b4fc"/><rect x="29" y="25" width="6" height="21" rx="2" fill="#4f46e5"/><rect x="38" y="30" width="6" height="16" rx="2" fill="#34d399"/><rect x="20" y="19" width="24" height="3" rx="1.5" fill="#cbd5e1"/></svg>',
     ],
+        [
+        'href'  => 'budget.php',
+        'icon'  => 'fa-solid fa-wallet',
+        'color' => 'bg-green',
+        'label' => 'งบประมาณรุ่น',
+        'svg'   => '<svg viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="64" height="64" fill="#0d9488"/><rect x="11" y="19" width="42" height="30" rx="6" fill="#fff"/><path d="M11 25a6 6 0 0 1 6-6h24a4 4 0 0 1 4 4v2H11z" fill="#99f6e4"/><rect x="38" y="31" width="15" height="10" rx="5" fill="#0d9488"/><circle cx="43" cy="36" r="2.4" fill="#fff"/><circle cx="45" cy="15" r="6" fill="#fbbf24"/><path d="M45 12v6M43 14h3a1.5 1.5 0 0 1 0 3h-3" stroke="#92400e" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>',
+    ],
     [
         'href'  => 'discipline_history.php',
         'icon'  => 'fa-file-alt',
