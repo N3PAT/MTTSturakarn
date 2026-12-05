@@ -1,7 +1,7 @@
 <?php
 // ==========================================
-// recover.php — แก้ไขเลขบัตร / ตั้งรหัสผ่านใหม่ (กรณี login ไม่ได้)
-// ใช้เมื่อ "รหัสประจำตัวถูก แต่เลขบัตรหรือรหัสผ่านไม่ถูก"
+// recover.php — แก้ไขเบอร์โทร / ตั้งรหัสผ่านใหม่ (กรณี login ไม่ได้)
+// ใช้เมื่อ "รหัสประจำตัวถูก แต่เบอร์โทรหรือรหัสผ่านไม่ถูก"
 // ยืนยันตัวตนด้วย ชื่อ + นามสกุล ให้ตรงกับในระบบ
 // ทุกเหตุการณ์ถูกบันทึกลงตาราง login_fail_log
 // ==========================================
@@ -113,12 +113,16 @@ function rec_clear(mysqli $conn, string $key): void {
     $st->close();
 }
 
-// ตรวจเลขบัตรประชาชนไทย 13 หลัก (รวมเลขตรวจสอบหลักสุดท้าย)
-function rec_valid_thai_id(string $id): bool {
-    if (!preg_match('/^\d{13}$/', $id)) return false;
-    $sum = 0;
-    for ($i = 0; $i < 12; $i++) $sum += (int)$id[$i] * (13 - $i);
-    return ((11 - ($sum % 11)) % 10) === (int)$id[12];
+// ทำเบอร์โทรให้เป็นตัวเลขล้วน (ตัดขีด/เว้นวรรค, เติม 0 นำหน้าถ้าเหลือ 9 หลัก)
+function rec_norm_phone(string $s): string {
+    $d = preg_replace('/\D+/', '', $s);
+    if (strlen($d) === 9 && $d[0] !== '0') $d = '0' . $d;
+    return $d;
+}
+
+// เบอร์โทรไทย 10 หลัก ขึ้นต้นด้วย 0
+function rec_valid_phone(string $p): bool {
+    return (bool)preg_match('/^0\d{9}$/', $p);
 }
 
 function rec_norm(string $s): string {
@@ -148,19 +152,19 @@ function rec_login(array $stu): void {
 
 $error   = '';
 $success = '';
-$card_in = '';
+$phone_in = '';
 $code_in = substr(trim((string)($_GET['code'] ?? '')), 0, 50);
 $first_in = '';
 $last_in  = '';
-$mode_in  = 'card';
+$mode_in  = 'phone';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $code_in  = substr(trim((string)($_POST['student_code'] ?? '')), 0, 50);
     $first_in = trim((string)($_POST['first_name'] ?? ''));
     $last_in  = trim((string)($_POST['last_name'] ?? ''));
-    $mode_in  = (($_POST['mode'] ?? '') === 'password') ? 'password' : 'card';
-    $new_card = preg_replace('/\D+/', '', (string)($_POST['new_id_card'] ?? ''));
-    $card_in  = $new_card; // คงค่าไว้ในช่อง ไม่ต้องพิมพ์ใหม่เมื่อ error
+    $mode_in  = (($_POST['mode'] ?? '') === 'password') ? 'password' : 'phone';
+    $new_phone = rec_norm_phone((string)($_POST['new_phone'] ?? ''));
+    $phone_in  = $new_phone; // คงค่าไว้ในช่อง ไม่ต้องพิมพ์ใหม่เมื่อ error
     $new_pass = trim((string)($_POST['new_password'] ?? ''));
     $conf_pass = trim((string)($_POST['confirm_password'] ?? ''));
 
@@ -168,10 +172,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'เซสชันหมดอายุ กรุณารีเฟรชหน้าแล้วลองใหม่';
     } elseif ($code_in === '' || $first_in === '' || $last_in === '') {
         $error = 'กรุณากรอกรหัสประจำตัว ชื่อ และนามสกุลให้ครบ';
-    } elseif ($mode_in === 'card' && strlen($new_card) !== 13) {
-        $error = 'เลขบัตรต้องมี 13 หลัก (ตอนนี้กรอกมา ' . strlen($new_card) . ' หลัก)';
-    } elseif ($mode_in === 'card' && !rec_valid_thai_id($new_card)) {
-        $error = 'เลขบัตรนี้ไม่ผ่านการตรวจสอบ อาจพิมพ์ตัวเลขผิด กรุณาตรวจสอบอีกครั้ง';
+    } elseif ($mode_in === 'phone' && strlen($new_phone) !== 10) {
+        $error = 'เบอร์โทรต้องมี 10 หลัก (ตอนนี้กรอกมา ' . strlen($new_phone) . ' หลัก)';
+    } elseif ($mode_in === 'phone' && !rec_valid_phone($new_phone)) {
+        $error = 'เบอร์โทรต้องขึ้นต้นด้วย 0 กรุณาตรวจสอบอีกครั้ง';
     } elseif ($mode_in === 'password' && strlen($new_pass) < 6) {
         $error = 'รหัสผ่านใหม่ต้องยาวอย่างน้อย 6 ตัวอักษร';
     } elseif ($mode_in === 'password' && $new_pass !== $conf_pass) {
@@ -189,7 +193,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new RuntimeException('LOCKED');
             }
 
-            $st = $conn->prepare("SELECT student_code, id_card, prefix, first_name, last_name, image, platoon, company, battalion, section, status FROM students WHERE student_code = ? LIMIT 1");
+            $st = $conn->prepare("SELECT student_code, phone, prefix, first_name, last_name, image, platoon, company, battalion, section, status FROM students WHERE student_code = ? LIMIT 1");
             $st->bind_param('s', $code_in);
             $st->execute();
             $stu = $st->get_result()->fetch_assoc();
@@ -218,30 +222,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             } elseif (strtolower(trim((string)($stu['status'] ?? ''))) === 'resigned') {
                 rec_log($conn, $code_in, 'recover_resigned_blocked', 'บัญชีสถานะลาออก');
                 $error = 'บัญชีนี้เข้าสู่ระบบไม่ได้ (สถานะลาออก) หากคิดว่าผิดพลาดให้ติดต่อเจ้าหน้าที่';
-            } elseif ($mode_in === 'card') {
-                // เลขบัตรใหม่ต้องไม่ซ้ำกับคนอื่น
-                $st = $conn->prepare("SELECT COUNT(*) AS c FROM students WHERE id_card = ? AND student_code <> ?");
-                $st->bind_param('ss', $new_card, $code_in);
-                $st->execute();
-                $dup = (int)$st->get_result()->fetch_assoc()['c'];
-                $st->close();
-
-                if ($dup > 0) {
-                    rec_record_fail($conn, $key);
-                    rec_log($conn, $code_in, 'recover_card_duplicate', 'เลขบัตรใหม่ซ้ำกับนักเรียนคนอื่น');
-                    $error = 'เลขบัตรนี้ถูกใช้กับรหัสประจำตัวอื่นแล้ว กรุณาติดต่อเจ้าหน้าที่';
-                } else {
-                    $old_card = trim((string)($stu['id_card'] ?? ''));
-                    $up = $conn->prepare("UPDATE students SET id_card = ? WHERE student_code = ?");
-                    $up->bind_param('ss', $new_card, $code_in);
-                    $up->execute();
-                    $up->close();
-                    rec_clear($conn, $key);
-                    rec_clear($conn, $code_in); // ปลดล็อกการ login ปกติด้วย
-                    rec_log($conn, $code_in, 'recover_card_ok', 'แก้เลขบัตร ' . rec_tail($old_card) . ' -> ' . rec_tail($new_card));
-                    $_SESSION['csrf_recover'] = bin2hex(random_bytes(32));
-                    rec_login($stu); // เข้าสู่ระบบให้ทันที แล้วไปหน้าหลัก
-                }
+            } elseif ($mode_in === 'phone') {
+                $old_phone = trim((string)($stu['phone'] ?? ''));
+                $up = $conn->prepare("UPDATE students SET phone = ? WHERE student_code = ?");
+                $up->bind_param('ss', $new_phone, $code_in);
+                $up->execute();
+                $up->close();
+                rec_clear($conn, $key);
+                rec_clear($conn, $code_in); // ปลดล็อกการ login ปกติด้วย
+                rec_log($conn, $code_in, 'recover_phone_ok', 'แก้เบอร์โทร ' . rec_tail($old_phone) . ' -> ' . rec_tail($new_phone));
+                $_SESSION['csrf_recover'] = bin2hex(random_bytes(32));
+                rec_login($stu); // เข้าสู่ระบบให้ทันที แล้วไปหน้าหลัก
             } else {
                 $hash = password_hash($new_pass, PASSWORD_DEFAULT);
                 $up = $conn->prepare("UPDATE students SET password = ? WHERE student_code = ?");
@@ -270,7 +261,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>แก้ไขเลขบัตร / ตั้งรหัสผ่านใหม่ - MTTS</title>
+  <title>แก้ไขเบอร์โทร / ตั้งรหัสผ่านใหม่ - MTTS</title>
   <meta name="theme-color" content="#503896" />
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet"/>
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
@@ -307,7 +298,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <div class="wrap">
   <div class="bar">
     <a href="login.php" aria-label="กลับ"><i class="fas fa-arrow-left"></i></a>
-    <h1>แก้ไขเลขบัตร / ตั้งรหัสผ่านใหม่</h1>
+    <h1>แก้ไขเบอร์โทร / ตั้งรหัสผ่านใหม่</h1>
   </div>
   <div class="body">
 
@@ -315,7 +306,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <div class="alert ok"><i class="fas fa-check-circle"></i> <?= htmlspecialchars($success) ?></div>
     <a class="btn" href="login.php">กลับไปหน้าเข้าสู่ระบบ</a>
   <?php else: ?>
-    <p class="hint">เข้าสู่ระบบไม่ได้เพราะเลขบัตรหรือรหัสผ่านไม่ถูกต้องใช่ไหม? กรอกรหัสประจำตัว พร้อมชื่อและนามสกุลให้ตรงกับในระบบ แล้วเลือกวิธีแก้ไขด้านล่าง</p>
+    <p class="hint">เข้าสู่ระบบไม่ได้เพราะเบอร์โทรหรือรหัสผ่านไม่ถูกต้องใช่ไหม? กรอกรหัสประจำตัว พร้อมชื่อและนามสกุลให้ตรงกับในระบบ แล้วเลือกวิธีแก้ไขด้านล่าง</p>
 
     <?php if ($error !== ''): ?>
       <div class="alert err"><i class="fas fa-exclamation-circle"></i> <?= htmlspecialchars($error) ?></div>
@@ -341,14 +332,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       </div>
 
       <div class="modes">
-        <label><input type="radio" name="mode" value="card" <?= $mode_in === 'card' ? 'checked' : '' ?>><span>ใส่เลขบัตรที่ถูกต้อง</span></label>
+        <label><input type="radio" name="mode" value="phone" <?= $mode_in === 'phone' ? 'checked' : '' ?>><span>ใส่เบอร์โทรที่ถูกต้อง</span></label>
         <label><input type="radio" name="mode" value="password" <?= $mode_in === 'password' ? 'checked' : '' ?>><span>ตั้งรหัสผ่านใหม่</span></label>
       </div>
 
-      <div id="boxCard">
+      <div id="boxPhone">
         <div class="group">
-          <label class="lbl" for="new_id_card">เลขบัตรประชาชนที่ถูกต้อง (13 หลัก)</label>
-          <input class="ctl" type="text" id="new_id_card" name="new_id_card" inputmode="numeric" maxlength="13" placeholder="เลขบัตร 13 หลัก" value="<?= htmlspecialchars($card_in) ?>">
+          <label class="lbl" for="new_phone">เบอร์โทรศัพท์ที่ถูกต้อง (10 หลัก)</label>
+          <input class="ctl" type="tel" id="new_phone" name="new_phone" inputmode="numeric" maxlength="12" placeholder="เบอร์โทร 10 หลัก" value="<?= htmlspecialchars($phone_in) ?>">
         </div>
       </div>
 
@@ -374,14 +365,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 <script>
   (function () {
     var radios = document.querySelectorAll('input[name="mode"]');
-    var boxCard = document.getElementById('boxCard');
+    var boxPhone = document.getElementById('boxPhone');
     var boxPass = document.getElementById('boxPass');
-    if (!boxCard || !boxPass) return;
+    if (!boxPhone || !boxPass) return;
     function sync() {
       var m = document.querySelector('input[name="mode"]:checked').value;
-      boxCard.style.display = (m === 'card') ? '' : 'none';
+      boxPhone.style.display = (m === 'phone') ? '' : 'none';
       boxPass.style.display = (m === 'password') ? '' : 'none';
-      boxCard.querySelectorAll('input').forEach(function (i) { i.disabled = (m !== 'card'); i.required = (m === 'card'); });
+      boxPhone.querySelectorAll('input').forEach(function (i) { i.disabled = (m !== 'phone'); i.required = (m === 'phone'); });
       boxPass.querySelectorAll('input').forEach(function (i) { i.disabled = (m !== 'password'); i.required = (m === 'password'); });
     }
     radios.forEach(function (r) { r.addEventListener('change', sync); });
