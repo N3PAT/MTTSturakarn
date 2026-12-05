@@ -74,8 +74,10 @@ function admin_create(mysqli $conn, array $in, string $by): array
     if ($title === '' || poll_len($title) > 200) return admin_fail('กรุณากรอกหัวข้อโพล (ไม่เกิน 200 ตัวอักษร)');
     if (poll_len($desc) > 500) return admin_fail('คำอธิบายยาวเกิน 500 ตัวอักษร');
 
+    $kind = (($in['kind'] ?? 'choice') === 'text') ? 'text' : 'choice';
+
     $max = 1;
-    if (($in['type'] ?? 'single') === 'multi') {
+    if ($kind === 'choice' && ($in['type'] ?? 'single') === 'multi') {
         $raw = trim((string)($in['max_choices'] ?? ''));
         if ($raw === '' || $raw === '0') {
             $max = 0;
@@ -91,8 +93,20 @@ function admin_create(mysqli $conn, array $in, string $by): array
     if ($closes !== null && strtotime($closes) <= time()) return admin_fail('เวลาปิดต้องเป็นเวลาในอนาคต');
 
     $opts = [];
+    $qs   = [];
     $seen = [];
-    foreach ((array)($in['options'] ?? []) as $o) {
+    if ($kind === 'text') {
+        $req = array_map('strval', (array)($in['q_req'] ?? []));
+        foreach ((array)($in['questions'] ?? []) as $k => $q) {
+            $q = is_string($q) ? trim($q) : '';
+            if ($q === '') continue;
+            if (poll_len($q) > 300) return admin_fail('คำถามยาวเกิน 300 ตัวอักษร');
+            $qs[] = ['label' => $q, 'req' => in_array((string)$k, $req, true) ? 1 : 0];
+        }
+        if (!$qs) return admin_fail('ต้องมีคำถามอย่างน้อย 1 ข้อ');
+        if (count($qs) > 10) return admin_fail('ใส่คำถามได้ไม่เกิน 10 ข้อ');
+    }
+    foreach ($kind === 'choice' ? (array)($in['options'] ?? []) : [] as $o) {
         $o = trim((string)$o);
         if ($o === '') continue;
         if (poll_len($o) > 100) return admin_fail('ตัวเลือกยาวเกิน 100 ตัวอักษร');
@@ -101,16 +115,16 @@ function admin_create(mysqli $conn, array $in, string $by): array
         $seen[$key] = true;
         $opts[] = $o;
     }
-    if (count($opts) < 2) return admin_fail('ต้องมีตัวเลือกอย่างน้อย 2 ข้อ');
-    if (count($opts) > 12) return admin_fail('ใส่ตัวเลือกได้ไม่เกิน 12 ข้อ');
+    if ($kind === 'choice' && count($opts) < 2) return admin_fail('ต้องมีตัวเลือกอย่างน้อย 2 ข้อ');
+    if ($kind === 'choice' && count($opts) > 12) return admin_fail('ใส่ตัวเลือกได้ไม่เกิน 12 ข้อ');
 
     $desc_db = $desc === '' ? null : $desc;
     $status  = 'open';
 
     $conn->begin_transaction();
     try {
-        $st = $conn->prepare('INSERT INTO polls (title, description, max_choices, status, closes_at, created_by) VALUES (?, ?, ?, ?, ?, ?)');
-        $st->bind_param('ssisss', $title, $desc_db, $max, $status, $closes, $by);
+        $st = $conn->prepare('INSERT INTO polls (title, description, kind, max_choices, status, closes_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $st->bind_param('sssisss', $title, $desc_db, $kind, $max, $status, $closes, $by);
         $st->execute();
         $poll_id = (int)$conn->insert_id;
         $st->close();
@@ -123,9 +137,21 @@ function admin_create(mysqli $conn, array $in, string $by): array
         }
         $st->close();
 
+        if ($qs) {
+            $st = $conn->prepare('INSERT INTO poll_questions (poll_id, label, is_required, sort_order) VALUES (?, ?, ?, ?)');
+            foreach ($qs as $i => $q) {
+                $order = $i + 1;
+                $st->bind_param('isii', $poll_id, $q['label'], $q['req'], $order);
+                $st->execute();
+            }
+            $st->close();
+        }
+
         if (!empty($in['notify'])) {
             $nt = 'โหวตหน่อย: ' . $title;
-            $nm = 'มีโพลใหม่ให้โหวต เข้าไปร่วมโหวตได้ที่เมนู "โหวตหน่อย"';
+            $nm = $kind === 'text'
+                ? 'มีแบบสอบถามใหม่ให้ตอบ เข้าไปพิมพ์ตอบได้ที่เมนู "โหวตหน่อย"'
+                : 'มีโพลใหม่ให้โหวต เข้าไปร่วมโหวตได้ที่เมนู "โหวตหน่อย"';
             $ty = 'vote';
             $lv = 'info';
             $st = $conn->prepare('INSERT INTO notifications (student_code, title, message, type, alert_level) VALUES (NULL, ?, ?, ?, ?)');
@@ -138,7 +164,7 @@ function admin_create(mysqli $conn, array $in, string $by): array
         $conn->rollback();
         throw $e;
     }
-    return admin_ok('สร้างโพลเรียบร้อยแล้ว');
+    return admin_ok($kind === 'text' ? 'สร้างแบบสอบถามเรียบร้อยแล้ว' : 'สร้างโพลเรียบร้อยแล้ว');
 }
 
 function admin_toggle(mysqli $conn, array $in): array
@@ -159,7 +185,7 @@ function admin_delete(mysqli $conn, array $in): array
     $id = (int)($in['id'] ?? 0);
     $conn->begin_transaction();
     try {
-        foreach (['poll_votes', 'poll_options', 'polls'] as $tbl) {
+        foreach (['poll_answers', 'poll_questions', 'poll_votes', 'poll_options', 'polls'] as $tbl) {
             $col = $tbl === 'polls' ? 'id' : 'poll_id';
             $st = $conn->prepare("DELETE FROM $tbl WHERE $col = ?");
             $st->bind_param('i', $id);
@@ -190,6 +216,12 @@ function admin_update(mysqli $conn, array $in): array
         if ($label === '' || poll_len($label) > 100) return admin_fail('ชื่อตัวเลือกต้องไม่ว่างและไม่เกิน 100 ตัวอักษร');
         $labels[(int)$oid] = $label;
     }
+    $qlabels = [];
+    foreach ((array)($in['qlabels'] ?? []) as $qid => $label) {
+        $label = is_string($label) ? trim($label) : '';
+        if ($label === '' || poll_len($label) > 300) return admin_fail('คำถามต้องไม่ว่างและไม่เกิน 300 ตัวอักษร');
+        $qlabels[(int)$qid] = $label;
+    }
 
     $desc_db = $desc === '' ? null : $desc;
     $conn->begin_transaction();
@@ -202,6 +234,13 @@ function admin_update(mysqli $conn, array $in): array
         $st = $conn->prepare('UPDATE poll_options SET label = ? WHERE id = ? AND poll_id = ?');
         foreach ($labels as $oid => $label) {
             $st->bind_param('sii', $label, $oid, $id);
+            $st->execute();
+        }
+        $st->close();
+
+        $st = $conn->prepare('UPDATE poll_questions SET label = ? WHERE id = ? AND poll_id = ?');
+        foreach ($qlabels as $qid => $label) {
+            $st->bind_param('sii', $label, $qid, $id);
             $st->execute();
         }
         $st->close();
@@ -237,12 +276,40 @@ function admin_post(mysqli $conn, array $in, string $by): array
 if (($_GET['action'] ?? '') === 'export') {
     $id = (int)($_GET['id'] ?? 0);
     try {
-        $st = $conn->prepare('SELECT title FROM polls WHERE id = ? LIMIT 1');
+        $st = $conn->prepare('SELECT title, kind FROM polls WHERE id = ? LIMIT 1');
         $st->bind_param('i', $id);
         $st->execute();
         $p = $st->get_result()->fetch_assoc();
         $st->close();
         if (!$p) { http_response_code(404); exit('ไม่พบโพล'); }
+
+        if ($p['kind'] === 'text') {   // แบบสอบถามพิมพ์ตอบ: 1 แถว = 1 คำตอบ
+            $st = $conn->prepare(
+                'SELECT q.label, a.student_code, s.prefix, s.first_name, s.last_name, a.answer_text, a.created_at
+                   FROM poll_answers a
+                   JOIN poll_questions q ON q.id = a.question_id
+                   LEFT JOIN students s ON s.student_code = a.student_code
+                  WHERE a.poll_id = ?
+                  ORDER BY q.sort_order, q.id, a.created_at'
+            );
+            $st->bind_param('i', $id);
+            $st->execute();
+            $rs = $st->get_result();
+
+            while (ob_get_level()) { ob_end_clean(); }
+            header('Content-Type: text/csv; charset=utf-8');
+            header('Content-Disposition: attachment; filename="survey_' . $id . '_' . date('Ymd_His') . '.csv"');
+            header('Cache-Control: no-store');
+            echo "\xEF\xBB\xBF";
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['แบบสอบถาม', 'คำถาม', 'รหัสนักเรียน', 'ชื่อ-สกุล', 'คำตอบ', 'เวลาตอบ'], ',', '"', '\\');
+            while ($r = $rs->fetch_assoc()) {
+                $name = trim(($r['prefix'] ?? '') . ($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
+                fputcsv($out, [csv_safe((string)$p['title']), csv_safe((string)$r['label']), csv_safe((string)$r['student_code']), csv_safe($name), csv_safe((string)$r['answer_text']), $r['created_at']], ',', '"', '\\');
+            }
+            fclose($out);
+            exit;
+        }
 
         $st = $conn->prepare(
             'SELECT o.label, v.student_code, s.prefix, s.first_name, s.last_name, v.created_at
@@ -288,6 +355,7 @@ unset($_SESSION['flash_poll']);
 /* ===================== ข้อมูลสำหรับแสดงผล ===================== */
 $polls = [];
 $voters = [];   // [poll_id][option_id][] = ['code','name','at']
+$answers = [];  // [poll_id][question_id][] = ['code','name','text','at']
 $load_error = false;
 try {
     $polls = poll_fetch($conn, null, null, 100);
@@ -304,6 +372,22 @@ try {
             $voters[(int)$r['poll_id']][(int)$r['option_id']][] = [
                 'code' => (string)$r['student_code'],
                 'name' => trim(($r['prefix'] ?? '') . ($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? '')),
+                'at'   => poll_thai_datetime($r['created_at']),
+            ];
+        }
+
+        $rs = $conn->query(
+            "SELECT a.poll_id, a.question_id, a.student_code, a.answer_text, a.created_at, s.prefix, s.first_name, s.last_name
+               FROM poll_answers a
+               LEFT JOIN students s ON s.student_code = a.student_code
+              WHERE a.poll_id IN ($in)
+              ORDER BY a.created_at"
+        );
+        while ($r = $rs->fetch_assoc()) {
+            $answers[(int)$r['poll_id']][(int)$r['question_id']][] = [
+                'code' => (string)$r['student_code'],
+                'name' => trim(($r['prefix'] ?? '') . ($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? '')),
+                'text' => (string)$r['answer_text'],
                 'at'   => poll_thai_datetime($r['created_at']),
             ];
         }
@@ -413,6 +497,14 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     .v-list .when{flex:none;color:var(--mute);font-size:.72rem}
     .v-none{font-size:.78rem;color:var(--mute);padding:4px 0}
 
+    .a-list{margin-top:4px;list-style:none}
+    .a-list li{padding:8px 0;border-top:1px solid #eceef6;font-size:.82rem}
+    .a-who{display:flex;justify-content:space-between;gap:10px;font-size:.74rem;color:var(--mute)}
+    .a-who b{color:var(--ink);font-weight:600;margin-right:6px}
+    .a-txt{margin-top:3px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+    .q-row{margin-bottom:10px;padding-bottom:2px}
+    .q-row .opt-row{margin-bottom:4px}
+    .q-row .check{margin:0 0 4px;font-size:.78rem;color:var(--mute)}
     .empty{margin:0 var(--g);padding:34px 20px;border-radius:20px;background:#fff;box-shadow:var(--shadow);text-align:center;color:var(--mute);font-size:.88rem}
     .empty i{display:block;margin-bottom:10px;font-size:2.2rem;color:#c3c7d4}
 
@@ -458,6 +550,15 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     </div>
 
     <div class="field">
+      <span class="lbl">ประเภท</span>
+      <div class="seg">
+        <label><input type="radio" name="kind" value="choice" checked> <i class="fas fa-square-poll-vertical"></i> โหวตเลือกตัวเลือก</label>
+        <label><input type="radio" name="kind" value="text"> <i class="fas fa-pen-to-square"></i> แบบสอบถามพิมพ์ตอบ</label>
+      </div>
+    </div>
+
+    <div id="choiceWrap">
+    <div class="field">
       <span class="lbl">รูปแบบการเลือก</span>
       <div class="seg">
         <label><input type="radio" name="type" value="single" checked> เลือกได้ข้อเดียว</label>
@@ -473,6 +574,16 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       <span class="lbl">ตัวเลือก (2–12 ข้อ)</span>
       <div id="optList"></div>
       <button type="button" class="add-link" id="addOpt"><i class="fas fa-plus"></i> เพิ่มตัวเลือก</button>
+    </div>
+    </div>
+
+    <div id="textWrap" style="display:none">
+      <div class="field">
+        <span class="lbl">คำถาม (1–10 ข้อ) — นักเรียนพิมพ์ตอบเป็นข้อความ</span>
+        <div id="qList"></div>
+        <button type="button" class="add-link" id="addQ"><i class="fas fa-plus"></i> เพิ่มคำถาม</button>
+        <p class="hint">นักเรียนตอบได้คนละ 1 ครั้ง (ตอบทุกข้อในครั้งเดียว) ข้อละไม่เกิน 1,000 ตัวอักษร · ติ๊ก "บังคับตอบ" ถ้าต้องการให้ข้อนั้นเว้นว่างไม่ได้</p>
+      </div>
     </div>
 
     <div class="field">
@@ -506,6 +617,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
           'description' => $p['description'],
           'closes'      => $p['closes_at'] ? date('Y-m-d\TH:i', strtotime((string)$p['closes_at'])) : '',
           'options'     => array_map(function ($o) { return ['id' => $o['id'], 'label' => $o['label']]; }, $p['options']),
+          'questions'   => array_map(function ($q) { return ['id' => $q['id'], 'label' => $q['label']]; }, $p['questions']),
       ];
   ?>
   <article class="card">
@@ -516,12 +628,40 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     <?php if ($p['description'] !== ''): ?><p class="desc"><?= h($p['description']) ?></p><?php endif; ?>
 
     <div class="chips">
-      <span class="chip"><i class="fas fa-list-check"></i><?= h(poll_choice_text($p['max_choices'])) ?></span>
-      <span class="chip"><i class="fas fa-users"></i><?= (int)$p['total'] ?> คนโหวต</span>
+      <?php if ($p['kind'] === 'text'): ?>
+        <span class="chip"><i class="fas fa-pen-to-square"></i>แบบสอบถาม · <?= count($p['questions']) ?> ข้อ</span>
+        <span class="chip"><i class="fas fa-users"></i><?= (int)$p['total'] ?> คนตอบ</span>
+      <?php else: ?>
+        <span class="chip"><i class="fas fa-list-check"></i><?= h(poll_choice_text($p['max_choices'])) ?></span>
+        <span class="chip"><i class="fas fa-users"></i><?= (int)$p['total'] ?> คนโหวต</span>
+      <?php endif; ?>
       <?php if ($p['closes_label'] !== ''): ?><span class="chip gray"><i class="far fa-clock"></i>ปิด <?= h($p['closes_label']) ?></span><?php endif; ?>
       <span class="chip gray"><i class="far fa-calendar"></i>สร้าง <?= h($p['created_label']) ?></span>
     </div>
 
+    <?php if ($p['kind'] === 'text'): ?>
+    <details class="voters" open>
+      <summary><i class="fas fa-comments"></i> ดูคำตอบ (<?= (int)$p['total'] ?> คน)</summary>
+      <div class="v-body">
+        <?php foreach ($p['questions'] as $qi => $q):
+            $list = $answers[$pid][(int)$q['id']] ?? []; ?>
+          <div class="v-opt"><?= ($qi + 1) ?>. <?= h($q['label']) ?> <span>(<?= count($list) ?> คำตอบ<?= $q['required'] ? '' : ' · ไม่บังคับ' ?>)</span></div>
+          <?php if (!$list): ?>
+            <div class="v-none">ยังไม่มีคำตอบ</div>
+          <?php else: ?>
+            <ul class="a-list">
+              <?php foreach ($list as $a): ?>
+                <li>
+                  <div class="a-who"><span><b><?= h($a['code']) ?></b><?= h($a['name']) ?></span><span><?= h($a['at']) ?></span></div>
+                  <div class="a-txt"><?= h($a['text']) ?></div>
+                </li>
+              <?php endforeach; ?>
+            </ul>
+          <?php endif; ?>
+        <?php endforeach; ?>
+      </div>
+    </details>
+    <?php else: ?>
     <div class="res">
       <?php foreach ($p['options'] as $o):
           $pct = poll_pct((int)$o['count'], (int)$p['total']); ?>
@@ -554,6 +694,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
         <?php endforeach; ?>
       </div>
     </details>
+    <?php endif; ?>
 
     <div class="actions">
       <a class="btn btn-soft btn-sm" href="?action=export&amp;id=<?= $pid ?>"><i class="fas fa-file-csv"></i> ส่งออก CSV</a>
@@ -606,7 +747,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       <p class="hint">ล้างช่องนี้ = ไม่กำหนดเวลาปิด</p>
     </div>
     <div class="field">
-      <span class="lbl">ชื่อตัวเลือก (แก้ไขชื่อได้ ไม่เพิ่ม/ลบข้อ เพื่อไม่ให้ผลโหวตเพี้ยน)</span>
+      <span class="lbl">ชื่อตัวเลือก / คำถาม (แก้ข้อความได้ ไม่เพิ่ม/ลบข้อ เพื่อไม่ให้ผลเพี้ยน)</span>
       <div id="e_opts"></div>
     </div>
     <div class="dlg-actions">
@@ -659,6 +800,59 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     });
   });
 
+  /* ---- ประเภท: โพลเลือกตัวเลือก / แบบสอบถามพิมพ์ตอบ ---- */
+  var qList = $('qList'), addQBtn = $('addQ'), MAX_Q = 10, qSeq = 0;
+
+  function refreshQ() {
+    var rows = qList.querySelectorAll('.q-row');
+    rows.forEach(function (r) { r.querySelector('.icon-btn').disabled = rows.length <= 1; });
+    addQBtn.style.display = rows.length >= MAX_Q ? 'none' : '';
+  }
+  function addQRow() {
+    var k = ++qSeq;
+    var row = document.createElement('div');
+    row.className = 'q-row';
+    var line = document.createElement('div');
+    line.className = 'opt-row';
+    var inp = document.createElement('input');
+    inp.className = 'input';
+    inp.type = 'text';
+    inp.name = 'questions[' + k + ']';
+    inp.maxLength = 300;
+    inp.placeholder = 'คำถามข้อที่ ' + (qList.children.length + 1);
+    var del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'icon-btn';
+    del.setAttribute('aria-label', 'ลบคำถาม');
+    del.innerHTML = '<i class="fas fa-xmark"></i>';
+    del.addEventListener('click', function () { row.remove(); refreshQ(); });
+    line.appendChild(inp);
+    line.appendChild(del);
+    var chk = document.createElement('label');
+    chk.className = 'check';
+    var cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.name = 'q_req[]';
+    cb.value = String(k);
+    cb.checked = true;
+    chk.appendChild(cb);
+    chk.appendChild(document.createTextNode('บังคับตอบ'));
+    row.appendChild(line);
+    row.appendChild(chk);
+    qList.appendChild(row);
+    refreshQ();
+  }
+  addQRow();
+  addQBtn.addEventListener('click', function () { addQRow(); qList.lastChild.querySelector('input[type=text]').focus(); });
+
+  document.querySelectorAll('input[name=kind]').forEach(function (r) {
+    r.addEventListener('change', function () {
+      var text = document.querySelector('input[name=kind]:checked').value === 'text';
+      $('choiceWrap').style.display = text ? 'none' : '';
+      $('textWrap').style.display = text ? 'block' : 'none';
+    });
+  });
+
   /* ---- ยืนยันก่อนปิด/ลบ ---- */
   document.querySelectorAll('.js-confirm').forEach(function (b) {
     b.addEventListener('click', function (e) { if (!confirm(b.dataset.msg)) e.preventDefault(); });
@@ -684,6 +878,17 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
         inp.maxLength = 100;
         inp.required = true;
         inp.value = o.label;
+        box.appendChild(inp);
+      });
+      (d.questions || []).forEach(function (q) {
+        var inp = document.createElement('input');
+        inp.className = 'input';
+        inp.style.marginBottom = '8px';
+        inp.type = 'text';
+        inp.name = 'qlabels[' + q.id + ']';
+        inp.maxLength = 300;
+        inp.required = true;
+        inp.value = q.label;
         box.appendChild(inp);
       });
       dlg.showModal();
