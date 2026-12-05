@@ -49,7 +49,7 @@ function poll_len(string $s): int
  */
 function poll_fetch(mysqli $conn, ?string $student_code = null, ?int $only_id = null, int $limit = 30): array
 {
-    $sql = 'SELECT id, title, description, max_choices, status, closes_at, created_at FROM polls';
+    $sql = 'SELECT id, title, description, kind, max_choices, status, closes_at, created_at FROM polls';
     if ($only_id !== null) {
         $sql .= ' WHERE id = ' . (int)$only_id;
     }
@@ -63,6 +63,7 @@ function poll_fetch(mysqli $conn, ?string $student_code = null, ?int $only_id = 
             'id'            => $id,
             'title'         => (string)$r['title'],
             'description'   => (string)($r['description'] ?? ''),
+            'kind'          => ($r['kind'] ?? 'choice') === 'text' ? 'text' : 'choice',
             'max_choices'   => (int)$r['max_choices'],
             'status'        => (string)$r['status'],
             'closes_at'     => $r['closes_at'],
@@ -72,6 +73,8 @@ function poll_fetch(mysqli $conn, ?string $student_code = null, ?int $only_id = 
             'options'       => [],
             'total'         => 0,   // จำนวนคนที่โหวต (นับคนเดียวครั้งเดียว)
             'mine'          => [],
+            'questions'     => [], // เฉพาะ kind = text: [id, label, required, mine(คำตอบของคนนี้)]
+            'voted'         => false, // โหวต/ตอบแล้วหรือยัง
         ];
     }
     if (!$polls) return [];
@@ -108,8 +111,40 @@ function poll_fetch(mysqli $conn, ?string $student_code = null, ?int $only_id = 
         $st->close();
     }
 
+    // ---- แบบสอบถามพิมพ์ตอบ ----
+    $answered = [];
+    $res = $conn->query("SELECT id, poll_id, label, is_required FROM poll_questions WHERE poll_id IN ($in) ORDER BY sort_order, id");
+    while ($r = $res->fetch_assoc()) {
+        $polls[(int)$r['poll_id']]['questions'][(int)$r['id']] = [
+            'id' => (int)$r['id'], 'label' => (string)$r['label'], 'required' => (int)$r['is_required'] === 1, 'mine' => '',
+        ];
+    }
+
+    $res = $conn->query("SELECT poll_id, COUNT(DISTINCT student_code) AS c FROM poll_answers WHERE poll_id IN ($in) GROUP BY poll_id");
+    while ($r = $res->fetch_assoc()) {
+        $polls[(int)$r['poll_id']]['total'] = (int)$r['c'];
+    }
+
+    if ($student_code !== null && $student_code !== '') {
+        $st = $conn->prepare("SELECT poll_id, question_id, answer_text FROM poll_answers WHERE student_code = ? AND poll_id IN ($in)");
+        $st->bind_param('s', $student_code);
+        $st->execute();
+        $rs = $st->get_result();
+        while ($r = $rs->fetch_assoc()) {
+            $pid = (int)$r['poll_id'];
+            $qid = (int)$r['question_id'];
+            $answered[$pid] = true;
+            if (isset($polls[$pid]['questions'][$qid])) {
+                $polls[$pid]['questions'][$qid]['mine'] = (string)$r['answer_text'];
+            }
+        }
+        $st->close();
+    }
+
     foreach ($polls as &$p) {
-        $p['options'] = array_values($p['options']);
+        $p['options']   = array_values($p['options']);
+        $p['questions'] = array_values($p['questions']);
+        $p['voted']     = !empty($p['mine']) || !empty($answered[$p['id']]);
     }
     unset($p);
 
