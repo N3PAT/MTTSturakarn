@@ -57,13 +57,14 @@ function process_vote(mysqli $conn, string $code, string $csrf, array $in): void
     $picked = array_values($picked);
 
     try {
-        $st = $conn->prepare('SELECT id, max_choices, status, closes_at FROM polls WHERE id = ? LIMIT 1');
+        $st = $conn->prepare('SELECT id, kind, max_choices, status, closes_at FROM polls WHERE id = ? LIMIT 1');
         $st->bind_param('i', $poll_id);
         $st->execute();
         $poll = $st->get_result()->fetch_assoc();
         $st->close();
 
         if (!$poll) vote_fail('ไม่พบโพลนี้');
+        if (($poll['kind'] ?? 'choice') === 'text') vote_fail('นี่เป็นแบบสอบถามพิมพ์ตอบ ไม่ใช่โพลเลือกตัวเลือก');
         if (!poll_is_open($poll)) vote_fail('โพลนี้ปิดรับโหวตแล้ว');
 
         $max = (int)$poll['max_choices'];
@@ -111,6 +112,81 @@ function process_vote(mysqli $conn, string $code, string $csrf, array $in): void
     }
 }
 
+const ANSWER_MAX = 1000; // ความยาวคำตอบสูงสุดต่อข้อ (ตัวอักษร)
+
+/** บันทึกคำตอบแบบสอบถาม (ตรวจทุกอย่างฝั่งเซิร์ฟเวอร์ ส่งได้ครั้งเดียว ตอบครบทุกข้อในครั้งเดียว) */
+function process_answer(mysqli $conn, string $code, string $csrf, array $in): void
+{
+    $token = (string)($in['csrf_token'] ?? '');
+    if ($token === '' || !hash_equals($csrf, $token)) {
+        vote_fail('เซสชันไม่ถูกต้อง กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    }
+
+    $poll_id = (int)($in['poll_id'] ?? 0);
+    $raw     = is_array($in['answers'] ?? null) ? $in['answers'] : [];
+
+    try {
+        $st = $conn->prepare('SELECT id, kind, status, closes_at FROM polls WHERE id = ? LIMIT 1');
+        $st->bind_param('i', $poll_id);
+        $st->execute();
+        $poll = $st->get_result()->fetch_assoc();
+        $st->close();
+
+        if (!$poll) vote_fail('ไม่พบแบบสอบถามนี้');
+        if (($poll['kind'] ?? '') !== 'text') vote_fail('นี่ไม่ใช่แบบสอบถามพิมพ์ตอบ');
+        if (!poll_is_open($poll)) vote_fail('แบบสอบถามนี้ปิดรับคำตอบแล้ว');
+
+        $st = $conn->prepare('SELECT id, label, is_required FROM poll_questions WHERE poll_id = ? ORDER BY sort_order, id');
+        $st->bind_param('i', $poll_id);
+        $st->execute();
+        $questions = $st->get_result()->fetch_all(MYSQLI_ASSOC);
+        $st->close();
+        if (!$questions) vote_fail('แบบสอบถามนี้ยังไม่มีคำถาม');
+
+        $answers = [];
+        foreach ($questions as $i => $q) {
+            $qid = (int)$q['id'];
+            $t   = $raw[$qid] ?? '';
+            $t   = is_string($t) ? trim(str_replace("\r\n", "\n", $t)) : '';
+            if ($t === '') {
+                if ((int)$q['is_required'] === 1) vote_fail('กรุณาตอบข้อ ' . ($i + 1) . ' (จำเป็นต้องตอบ)');
+                continue;
+            }
+            if (poll_len($t) > ANSWER_MAX) vote_fail('คำตอบข้อ ' . ($i + 1) . ' ยาวเกิน ' . ANSWER_MAX . ' ตัวอักษร');
+            $answers[$qid] = $t;
+        }
+        if (!$answers) vote_fail('กรุณาตอบอย่างน้อย 1 ข้อ');
+
+        $st = $conn->prepare('SELECT 1 FROM poll_answers WHERE poll_id = ? AND student_code = ? LIMIT 1');
+        $st->bind_param('is', $poll_id, $code);
+        $st->execute();
+        $already = $st->get_result()->num_rows > 0;
+        $st->close();
+        if ($already) vote_fail('คุณตอบแบบสอบถามนี้ไปแล้ว ไม่สามารถส่งซ้ำได้');
+
+        $conn->begin_transaction();
+        try {
+            $st = $conn->prepare('INSERT INTO poll_answers (poll_id, question_id, student_code, answer_text) VALUES (?, ?, ?, ?)');
+            foreach ($answers as $qid => $text) {
+                $st->bind_param('iiss', $poll_id, $qid, $code, $text);
+                $st->execute();
+            }
+            $st->close();
+            $conn->commit();
+        } catch (mysqli_sql_exception $e) {
+            $conn->rollback();
+            if ((int)$e->getCode() === 1062) vote_fail('คุณตอบแบบสอบถามนี้ไปแล้ว ไม่สามารถส่งซ้ำได้');
+            throw $e;
+        }
+
+        $fresh = poll_fetch($conn, $code, $poll_id, 1);
+        json_out(['ok' => true, 'message' => 'ส่งคำตอบเรียบร้อยแล้ว', 'poll' => $fresh[0] ?? null]);
+    } catch (Throwable $e) {
+        error_log('poll answer: ' . $e->getMessage());
+        vote_fail('ระบบขัดข้อง กรุณาลองใหม่อีกครั้ง', 503);
+    }
+}
+
 /* ---------- API ---------- */
 if (($_GET['action'] ?? '') === 'data') {
     try {
@@ -123,6 +199,10 @@ if (($_GET['action'] ?? '') === 'data') {
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'vote') {
     process_vote($conn, $student_code, $csrf, $_POST);
+}
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'answer') {
+    process_answer($conn, $student_code, $csrf, $_POST);
 }
 
 /* ---------- หน้าเว็บ ---------- */
@@ -155,6 +235,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     html{-webkit-text-size-adjust:100%}
     body{font-family:'Prompt',sans-serif;background:#d9dce6;color:var(--ink);display:flex;justify-content:center;min-height:100vh;min-height:100dvh;-webkit-user-select:none;user-select:none;overscroll-behavior-y:none;touch-action:manipulation;-webkit-font-smoothing:antialiased}
     ::-webkit-scrollbar{display:none}
+    textarea,input{-webkit-user-select:text;user-select:text}
     .app{width:100%;max-width:430px;min-height:100vh;min-height:100dvh;background:var(--bg);padding-bottom:calc(var(--nav) + var(--sb) + 20px)}
     @media(min-width:431px){.app{box-shadow:0 0 40px rgba(15,23,42,.14)}}
 
@@ -195,6 +276,19 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     .btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:50px;margin-top:14px;border:0;border-radius:14px;background:var(--primary);color:#fff;font-family:inherit;font-size:.98rem;font-weight:600;cursor:pointer;transition:transform .1s,background .15s}
     .btn:active{transform:scale(.97);background:var(--primary-dark)}
     .btn:disabled{opacity:.5;cursor:not-allowed;transform:none}
+
+    /* แบบสอบถามพิมพ์ตอบ */
+    .qs{display:flex;flex-direction:column;gap:16px}
+    .q-label{display:block;margin-bottom:6px;font-size:.9rem;font-weight:500;line-height:1.4;word-break:break-word}
+    .q-label .req{color:var(--bad);margin-left:3px}
+    .q-ta{display:block;width:100%;min-height:92px;padding:11px 13px;border:2px solid transparent;border-radius:14px;background:#f4f5fa;font-family:inherit;font-size:16px;line-height:1.5;color:var(--ink);resize:vertical;outline:none;transition:border-color .15s,background .15s}
+    .q-ta:focus{border-color:var(--primary);background:#fff}
+    .q-count{margin-top:4px;font-size:.7rem;color:var(--mute);text-align:right}
+    .qs .btn{margin-top:0}
+    .q-mine{margin-bottom:14px}
+    .q-mine .q-label{font-size:.82rem;color:var(--mute)}
+    .q-ans{padding:11px 13px;border-radius:14px;background:#efeaf9;font-size:.9rem;line-height:1.5;white-space:pre-wrap;word-break:break-word;-webkit-user-select:text;user-select:text}
+    .q-ans.none{background:#f4f5fa;color:var(--mute)}
 
     /* ผลโหวต (กราฟแท่ง) */
     .res{display:flex;flex-direction:column;gap:14px}
@@ -239,9 +333,9 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
   </header>
 
   <main>
-    <div class="label" id="labelOpen" hidden>กำลังเปิดโหวต</div>
+    <div class="label" id="labelOpen" hidden>กำลังเปิดโหวต / แบบสอบถาม</div>
     <div id="listOpen"></div>
-    <div class="label" id="labelClosed" hidden>ปิดโหวตแล้ว</div>
+    <div class="label" id="labelClosed" hidden>ปิดแล้ว</div>
     <div id="listClosed"></div>
     <div id="emptyBox"></div>
   </main>
@@ -261,6 +355,8 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
   var LOAD_ERROR = <?= $load_error ? 'true' : 'false' ?>;
   var polls = <?= json_encode($polls, $json_flags) ?>;
   var draft = {};            // ตัวเลือกที่ยังไม่ส่ง (กันหายตอนรีเฟรชกราฟ)
+  var tdraft = {};           // คำตอบที่พิมพ์ค้างไว้ของแบบสอบถาม
+  var ANSWER_MAX = 1000;
   var animated = {};         // โพลที่เล่นแอนิเมชันกราฟแล้ว
   var busy = false;
 
@@ -297,6 +393,11 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       f.querySelectorAll('input:checked').forEach(function (i) { vals.push(i.value); });
       draft[f.dataset.id] = vals;
     });
+    document.querySelectorAll('form.qs').forEach(function (f) {
+      var o = {};
+      f.querySelectorAll('textarea').forEach(function (t) { o[t.dataset.q] = t.value; });
+      tdraft[f.dataset.id] = o;
+    });
   }
 
   /* ---------- ส่วนหัวของการ์ด ---------- */
@@ -305,10 +406,11 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     box.appendChild(el('h3', null, p.title));
     if (p.description) box.appendChild(el('p', 'desc', p.description));
     var chips = el('div', 'chips');
-    chips.appendChild(chip(choiceText(p.max_choices), '', 'fas fa-list-check'));
+    if (p.kind === 'text') chips.appendChild(chip('แบบสอบถาม · พิมพ์ตอบ ' + p.questions.length + ' ข้อ', '', 'fas fa-pen-to-square'));
+    else chips.appendChild(chip(choiceText(p.max_choices), '', 'fas fa-list-check'));
     if (p.is_open && p.closes_label) chips.appendChild(chip('ปิด ' + p.closes_label, 'gray', 'far fa-clock'));
-    if (!p.is_open) chips.appendChild(chip('ปิดโหวตแล้ว', 'gray', 'fas fa-lock'));
-    if (voted) chips.appendChild(chip('คุณโหวตแล้ว', 'ok', 'fas fa-check'));
+    if (!p.is_open) chips.appendChild(chip(p.kind === 'text' ? 'ปิดรับคำตอบแล้ว' : 'ปิดโหวตแล้ว', 'gray', 'fas fa-lock'));
+    if (voted) chips.appendChild(chip(p.kind === 'text' ? 'คุณตอบแล้ว' : 'คุณโหวตแล้ว', 'ok', 'fas fa-check'));
     box.appendChild(chips);
     return box;
   }
@@ -402,6 +504,109 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     card.appendChild(el('p', 'hint', hint));
   }
 
+  /* ---------- แบบสอบถามพิมพ์ตอบ: ฟอร์ม ---------- */
+  function buildTextForm(p, card) {
+    var form = el('form', 'qs');
+    form.dataset.id = p.id;
+    var saved = tdraft[p.id] || {};
+    var err = el('div', 'err');
+    err.hidden = true;
+    var btn = el('button', 'btn');
+    btn.type = 'submit';
+    btn.appendChild(el('span', null, 'ส่งคำตอบ'));
+    btn.appendChild(icon('fas fa-paper-plane'));
+    var areas = [];
+
+    p.questions.forEach(function (q, i) {
+      var box = el('div', 'q');
+      var lab = el('label', 'q-label', (i + 1) + '. ' + q.label);
+      if (q.required) lab.appendChild(el('span', 'req', '*'));
+      var ta = document.createElement('textarea');
+      ta.className = 'q-ta';
+      ta.id = 'q' + q.id;
+      lab.htmlFor = ta.id;
+      ta.dataset.q = q.id;
+      ta.maxLength = ANSWER_MAX;
+      ta.rows = 3;
+      ta.placeholder = q.required ? 'พิมพ์คำตอบของคุณ...' : 'พิมพ์คำตอบของคุณ... (ไม่บังคับ)';
+      ta.value = saved[q.id] || '';
+      var cnt = el('div', 'q-count');
+      function upd() { cnt.textContent = ta.value.length + '/' + ANSWER_MAX; }
+      ta.addEventListener('input', function () { err.hidden = true; upd(); sync(); });
+      upd();
+      box.appendChild(lab);
+      box.appendChild(ta);
+      box.appendChild(cnt);
+      form.appendChild(box);
+      areas.push({ q: q, ta: ta });
+    });
+
+    function sync() {
+      var ready = areas.every(function (a) { return !a.q.required || a.ta.value.trim() !== ''; });
+      var any = areas.some(function (a) { return a.ta.value.trim() !== ''; });
+      btn.disabled = busy || !ready || !any;
+    }
+    sync();
+
+    form.appendChild(btn);
+    form.appendChild(err);
+
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (busy || btn.disabled) return;
+      busy = true;
+      btn.disabled = true;
+      btn.firstChild.textContent = 'กำลังส่ง...';
+      var fd = new FormData();
+      fd.append('action', 'answer');
+      fd.append('csrf_token', CSRF);
+      fd.append('poll_id', p.id);
+      areas.forEach(function (a) { fd.append('answers[' + a.q.id + ']', a.ta.value); });
+
+      fetch('poll.php', { method: 'POST', body: fd, credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          busy = false;
+          if (d && d.ok && d.poll) {
+            delete tdraft[p.id];
+            replacePoll(d.poll);
+            render();
+            toast('ส่งคำตอบเรียบร้อยแล้ว');
+          } else {
+            err.textContent = (d && d.message) || 'ส่งคำตอบไม่สำเร็จ';
+            err.hidden = false;
+            btn.firstChild.textContent = 'ส่งคำตอบ';
+            sync();
+          }
+        })
+        .catch(function () {
+          busy = false;
+          err.textContent = 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่ (คำตอบที่พิมพ์ยังอยู่)';
+          err.hidden = false;
+          btn.firstChild.textContent = 'ส่งคำตอบ';
+          sync();
+        });
+    });
+
+    card.appendChild(form);
+    card.appendChild(el('p', 'hint', 'ตอบครั้งเดียว ส่งแล้วแก้ไขไม่ได้ · แอดมินเห็นชื่อผู้ตอบ'));
+  }
+
+  /* ---------- แบบสอบถามพิมพ์ตอบ: คำตอบของฉัน / ปิดแล้ว ---------- */
+  function buildMyAnswers(p, card) {
+    p.questions.forEach(function (q, i) {
+      var box = el('div', 'q-mine');
+      box.appendChild(el('div', 'q-label', (i + 1) + '. ' + q.label));
+      box.appendChild(el('div', 'q-ans' + (q.mine ? '' : ' none'), q.mine || '— ไม่ได้ตอบข้อนี้ —'));
+      card.appendChild(box);
+    });
+    card.appendChild(el('p', 'res-foot', p.total + ' คนตอบแล้ว'));
+  }
+
+  function buildTextClosed(p, card) {
+    card.appendChild(el('p', 'res-foot', 'แบบสอบถามนี้ปิดรับคำตอบแล้ว · ' + p.total + ' คนตอบ'));
+  }
+
   /* ---------- กราฟผลโหวต ---------- */
   function buildResults(p, card) {
     var wrap = el('div', 'res');
@@ -450,11 +655,15 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 
   /* ---------- การ์ดโพล ---------- */
   function buildCard(p) {
-    var voted = p.mine.length > 0;
+    var voted = !!p.voted;
     var card = el('article', 'poll');
     card.dataset.id = p.id;
     card.appendChild(head(p, voted));
-    if (p.is_open && !voted) buildForm(p, card);
+    if (p.kind === 'text') {
+      if (voted) buildMyAnswers(p, card);
+      else if (p.is_open) buildTextForm(p, card);
+      else buildTextClosed(p, card);
+    } else if (p.is_open && !voted) buildForm(p, card);
     else buildResults(p, card);
     return card;
   }
@@ -492,6 +701,8 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
   /* ---------- รีเฟรชกราฟสดทุก 10 วินาที ---------- */
   function refresh() {
     if (busy || document.hidden) return;
+    var ae = document.activeElement;
+    if (ae && ae.tagName === 'TEXTAREA') return; // กำลังพิมพ์อยู่ ห้ามวาดหน้าใหม่
     fetch('poll.php?action=data&_t=' + Date.now(), { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } })
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
