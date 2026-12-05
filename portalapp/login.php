@@ -43,6 +43,13 @@ if (empty($_SESSION['csrf_login'])) {
     $_SESSION['csrf_login'] = bin2hex(random_bytes(32));
 }
 
+// ทำเบอร์โทรให้เป็นตัวเลขล้วน (ตัดขีด/เว้นวรรค, เติม 0 นำหน้าถ้าเหลือ 9 หลัก)
+function login_norm_phone(string $s): string {
+    $d = preg_replace('/\D+/', '', $s);
+    if (strlen($d) === 9 && $d[0] !== '0') $d = '0' . $d;
+    return $d;
+}
+
 // --- จำกัดการลองรหัสผ่าน (ตารางสร้างอัตโนมัติ) ---
 const LOGIN_MAX_PER_CODE = 5;    // ผิดได้กี่ครั้งต่อรหัสประจำตัว
 const LOGIN_MAX_PER_IP   = 30;   // ผิดได้กี่ครั้งต่อ IP
@@ -193,7 +200,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
                 throw new RuntimeException('LOCKED');
             }
 
-            $stmt = $conn->prepare("SELECT student_code, password, id_card, prefix, first_name, last_name, image, platoon, company, battalion, section, status FROM students WHERE student_code = ? LIMIT 1");
+            $stmt = $conn->prepare("SELECT student_code, password, phone, prefix, first_name, last_name, image, platoon, company, battalion, section, status FROM students WHERE student_code = ? LIMIT 1");
             if ($stmt) {
                 $stmt->bind_param("s", $student_code_input);
                 $stmt->execute();
@@ -207,13 +214,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
                     $error = 'บัญชีนี้เข้าสู่ระบบไม่ได้ (สถานะลาออก) หากคิดว่าผิดพลาดให้ติดต่อเจ้าหน้าที่';
                 } elseif ($student) {
                     $db_password = trim($student['password'] ?? '');
-                    $db_id_card = trim($student['id_card'] ?? '');
+                    $db_phone = login_norm_phone((string)($student['phone'] ?? ''));
+                    $in_phone = login_norm_phone($password);
                     $is_password_correct = false;
 
                     if ($db_password !== '' && password_verify($password, $db_password)) {
                         $is_password_correct = true;
-                    } elseif (!empty($db_id_card) && hash_equals($db_id_card, $password)) {
-                        // ยังรองรับการเข้าด้วยเลขบัตรสำหรับผู้ที่ยังไม่ตั้งรหัสผ่านใหม่
+                    } elseif ($db_phone !== '' && hash_equals($db_phone, $in_phone)) {
+                        // เข้าด้วยเบอร์โทรศัพท์สำหรับผู้ที่ยังไม่ตั้งรหัสผ่านใหม่
                         $is_password_correct = true;
                     }
 
@@ -235,10 +243,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
                         exit();
                     } else {
                         login_record_fail($conn, $student_code_input);
-                        // รหัสประจำตัวถูก แต่เลขบัตร/รหัสผ่านไม่ถูก -> บันทึก log และเสนอให้แก้ไข
+                        // รหัสประจำตัวถูก แต่เบอร์โทร/รหัสผ่านไม่ถูก -> บันทึก log และเสนอให้แก้ไข
                         login_log($conn, $student_code_input, 'wrong_password', 'กรอกยาว ' . strlen($password) . ' ตัว');
                         $show_recover = true;
-                        $error = 'รหัสประจำตัวถูกต้อง แต่เลขบัตรหรือรหัสผ่านไม่ถูกต้อง';
+                        $error = 'รหัสประจำตัวถูกต้อง แต่เบอร์โทรหรือรหัสผ่านไม่ถูกต้อง';
                     }
                 } else {
                     password_verify($password, '$2y$10$92IXUNpkjO0rOQ5byMi.Ye4oKoEa3Ro9llC/.og/at2.uheWG/igi'); // กัน timing
@@ -421,7 +429,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
             <div class="alert-error">
               <i class="fas fa-exclamation-circle me-1"></i> <?= htmlspecialchars($error) ?>
               <?php if ($show_recover): ?>
-                <a class="btn-recover" href="recover.php?code=<?= urlencode($student_code_input) ?>">แก้ไขเลขบัตร / ตั้งรหัสผ่านใหม่</a>
+                <a class="btn-recover" href="recover.php?code=<?= urlencode($student_code_input) ?>">แก้ไขเบอร์โทร / ตั้งรหัสผ่านใหม่</a>
               <?php endif; ?>
             </div>
           <?php endif; ?>
@@ -434,16 +442,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$is_maintenance) {
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="password">เลขบัตรประจำตัวประชาชน</label>
+            <label class="form-label" for="password">เบอร์โทรศัพท์</label>
             <div class="input-wrapper">
-              <input type="password" class="form-control" id="password" name="password" placeholder="เลขบัตร 13 หลัก" autocomplete="current-password" required>
+              <input type="password" class="form-control" id="password" name="password" placeholder="เบอร์โทร 10 หลัก" autocomplete="current-password" required>
               <button type="button" class="toggle-password" id="togglePasswordBtn">
                 <i class="fas fa-eye" id="toggleIcon"></i>
               </button>
             </div>
           </div>
           <button type="submit" class="btn-submit" id="submitBtn">เข้าสู่ระบบ</button>
-          <a class="recover-link" href="recover.php">เข้าสู่ระบบไม่ได้? แก้ไขเลขบัตร / ตั้งรหัสผ่านใหม่</a>
+          <a class="recover-link" href="recover.php">เข้าสู่ระบบไม่ได้? แก้ไขเบอร์โทร / ตั้งรหัสผ่านใหม่</a>
         </form>
 
         <div class="footer">
