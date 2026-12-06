@@ -12,8 +12,8 @@
  */
 return [
     'base_url'        => 'https://openapi.kasikornbank.com',
-    'consumer_key'    => 'ใส่ CONSUMER KEY',
-    'consumer_secret' => 'ใส่ CONSUMER SECRET',
+    'consumer_key'    => 'Yr73q6PAypx14ECZ4udWOS2AkXCRBoFg',
+    'consumer_secret' => 'QATn5j62WZHNmdgX',
 
     // mTLS (ต้องใช้ตอนใช้งานจริง) — path เต็มของไฟล์ในเซิร์ฟเวอร์
     'cert_path'       => '/home/USER/secure/kbank_cert.pem',
