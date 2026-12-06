@@ -574,20 +574,41 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     });
   }
 
-  /* อ่าน QR: ลองหลายขนาด เพราะ QR สลิปมักเล็ก */
+  /* อ่าน QR: QR บนสลิปมักเล็กและอยู่มุมล่าง จึงลองตัดบริเวณ + ขยายภาพหลายแบบ */
   function decode(im) {
-    var W = im.naturalWidth, H = im.naturalHeight, scales = [1, 0.7, 0.5, 0.35];
-    for (var i = 0; i < scales.length; i++) {
-      var w = Math.round(W * scales[i]), h = Math.round(H * scales[i]);
-      var m = Math.max(w, h);
-      if (m > 2400) { w = Math.round(w * 2400 / m); h = Math.round(h * 2400 / m); }
-      var c = document.createElement('canvas'); c.width = w; c.height = h;
-      var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
-      var d = x.getImageData(0, 0, w, h);
-      var r = window.jsQR && jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
-      if (r && r.data) return r.data;
+    var W = im.naturalWidth, H = im.naturalHeight;
+    var regions = [[0, 0, 1, 1], [0, 0.5, 1, 0.5], [0.4, 0.55, 0.6, 0.45], [0.5, 0.7, 0.5, 0.3], [0, 0, 1, 0.5]];
+    var ks = [1, 2, 0.6, 3];
+    for (var i = 0; i < regions.length; i++) {
+      for (var j = 0; j < ks.length; j++) {
+        var r = regions[i], sw = W * r[2], sh = H * r[3];
+        var w = Math.round(sw * ks[j]), h = Math.round(sh * ks[j]);
+        var m = Math.max(w, h);
+        if (m < 200) continue;
+        if (m > 2400) { w = Math.round(w * 2400 / m); h = Math.round(h * 2400 / m); }
+        var c = document.createElement('canvas'); c.width = w; c.height = h;
+        var x = c.getContext('2d', { willReadFrequently: true });
+        x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
+        x.drawImage(im, W * r[0], H * r[1], sw, sh, 0, 0, w, h);
+        var d = x.getImageData(0, 0, w, h);
+        var q = window.jsQR && jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
+        if (q && q.data) return q.data;
+      }
     }
     return '';
+  }
+
+  /* ใช้ตัวอ่านของเบราว์เซอร์ (BarcodeDetector) ก่อนถ้ามี แล้วค่อย fallback ไป jsQR */
+  function decodeAsync(im) {
+    var p = Promise.resolve('');
+    if (window.BarcodeDetector) {
+      try {
+        p = new BarcodeDetector({ formats: ['qr_code'] }).detect(im)
+          .then(function (r) { return r && r.length ? r[0].rawValue : ''; })
+          .catch(function () { return ''; });
+      } catch (e) { p = Promise.resolve(''); }
+    }
+    return p.then(function (v) { return v || decode(im); });
   }
 
   /* ย่อรูปใหญ่ก่อนอัปโหลด (ฟรีโฮสต์มักจำกัดขนาดไฟล์) */
@@ -662,9 +683,8 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       box.classList.add('show');
       box.innerHTML = '<img id="slipImg" alt="ตัวอย่างสลิป">';   // แทนรูปเดิม (ถ้ามี) ด้วยตัวอย่างรูปใหม่
       $('slipImg').src = o.url;
-      var payload = '';
-      try { payload = decode(o.img); } catch (e) { payload = ''; }
-      return shrink(o.img, f).then(function () {
+      return decodeAsync(o.img).catch(function () { return ''; }).then(function (payload) {
+       return shrink(o.img, f).then(function () {
         if (mine !== seq) return;
         if (!payload) {
           show('warn', '<b>ไม่พบ QR บนสลิป</b><br>ถ้าเป็นสลิปจริง ลองใช้ภาพต้นฉบับที่เห็น QR ชัดเจน — หรือบันทึกต่อได้โดยแนบรูปอย่างเดียว (ไม่ตรวจกับธนาคาร และต้องกรอกยอดเอง)');
@@ -672,6 +692,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
         }
         qrIn.value = payload;
         verify(payload, mine);
+       });
       });
     }).catch(function () {
       if (mine === seq) show('err', 'เปิดรูปนี้ไม่ได้ กรุณาเลือกไฟล์ JPG, PNG หรือ WEBP');
