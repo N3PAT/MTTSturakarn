@@ -154,6 +154,37 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     .nav a.active i{background:rgba(255,255,255,.2)}
     .nav a:active{color:#fff}
 
+    /* รายละเอียดรายการ (bottom sheet) */
+    .row{cursor:pointer}
+    .row:active{background:#f7f6fb}
+    .tag.ver{background:#dcfce7;color:#166534}
+    .tag.att{background:#fef3c7;color:#92400e}
+    .sheet{position:fixed;inset:0;z-index:2000;display:flex;align-items:flex-end;justify-content:center}
+    .sheet-bd{position:absolute;inset:0;background:rgba(20,20,43,.5);animation:fade .2s}
+    .sheet-pn{position:relative;width:100%;max-width:430px;max-height:90vh;max-height:90dvh;overflow-y:auto;overscroll-behavior:contain;padding:10px 18px calc(24px + var(--sb));border-radius:24px 24px 0 0;background:#fff;box-shadow:0 -8px 30px rgba(20,20,43,.2);animation:rise .25s cubic-bezier(.2,.8,.3,1)}
+    @keyframes fade{from{opacity:0}to{opacity:1}}
+    @keyframes rise{from{transform:translateY(40px);opacity:0}to{transform:none;opacity:1}}
+    .sheet-grab{width:40px;height:4px;margin:0 auto 12px;border-radius:2px;background:#d8dbe6}
+    .sheet-x{position:absolute;top:12px;right:14px;display:grid;place-items:center;width:34px;height:34px;border:0;border-radius:50%;background:#eef0f6;color:var(--ink);font-size:.9rem;cursor:pointer}
+    .sheet-top{display:flex;gap:12px;align-items:flex-start;padding-right:40px}
+    .sheet-top .mid{flex:1;min-width:0}
+    .sheet-top h3{font-size:1rem;font-weight:600;line-height:1.4;word-break:break-word}
+    .sheet-amt{margin-top:2px;font-size:1.5rem;font-weight:700;color:var(--primary)}
+    .sheet-amt.in{color:var(--ok)}
+    .sheet .kvs{margin-top:14px;padding:4px 14px;border-radius:14px;background:#f4f5fa}
+    .kv{display:flex;justify-content:space-between;gap:14px;padding:10px 0;border-top:1px solid #e8eaf2;font-size:.84rem}
+    .kv:first-child{border-top:0}
+    .kv span{flex:none;color:var(--mute)}
+    .kv b{min-width:0;font-weight:500;text-align:right;word-break:break-word;white-space:pre-line}
+    .slip{margin-top:14px;padding:14px;border-radius:16px;border:1px solid var(--line)}
+    .slip-hd{display:flex;align-items:center;gap:8px;font-size:.88rem;font-weight:600}
+    .slip-hd.ok{color:#166534}
+    .slip-hd.no{color:#92400e}
+    .slip .kvs{margin-top:10px;padding:0 12px}
+    .slip-img{display:block;margin-top:12px}
+    .slip-img img{display:block;width:100%;max-height:420px;object-fit:contain;border-radius:12px;background:#f4f5fa}
+    .slip-cap{margin-top:6px;font-size:.7rem;color:var(--mute);text-align:center}
+
     @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style>
 </head>
@@ -407,6 +438,96 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     return card;
   }
 
+  /* ---------- รายละเอียดรายการ ---------- */
+  var sheetEl = null, lastFocus = null;
+  function closeDetail() {
+    if (!sheetEl) return;
+    sheetEl.remove(); sheetEl = null;
+    document.body.style.overflow = '';
+    if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) {} }
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDetail(); });
+
+  function kvRow(label, value) {
+    if (value == null || value === '') return null;
+    var d = el('div', 'kv');
+    d.appendChild(el('span', null, label));
+    d.appendChild(el('b', null, String(value)));
+    return d;
+  }
+  function kvBox(pairs) {
+    var box = el('div', 'kvs'), n = 0;
+    pairs.forEach(function (p) { var k = kvRow(p[0], p[1]); if (k) { box.appendChild(k); n++; } });
+    return n ? box : null;
+  }
+
+  function openDetail(r) {
+    closeDetail();
+    lastFocus = document.activeElement;
+    var isIn = r.type === 'income';
+
+    sheetEl = el('div', 'sheet');
+    var bd = el('div', 'sheet-bd'); bd.addEventListener('click', closeDetail);
+    var pn = el('div', 'sheet-pn');
+    pn.setAttribute('role', 'dialog'); pn.setAttribute('aria-modal', 'true'); pn.setAttribute('aria-label', 'รายละเอียดรายการ');
+    pn.appendChild(el('div', 'sheet-grab'));
+    var x = el('button', 'sheet-x'); x.type = 'button'; x.setAttribute('aria-label', 'ปิด'); x.appendChild(icon('fas fa-xmark'));
+    x.addEventListener('click', closeDetail);
+    pn.appendChild(x);
+
+    var top = el('div', 'sheet-top');
+    var ic = el('div', 'ico ' + (isIn ? 'in' : 'out')); ic.appendChild(icon('fas ' + (isIn ? 'fa-arrow-down' : 'fa-receipt')));
+    var mid = el('div', 'mid');
+    mid.appendChild(el('h3', null, r.title));
+    mid.appendChild(el('div', 'sheet-amt' + (isIn ? ' in' : ''), (isIn ? '+' : '−') + '฿' + baht(r.amount)));
+    top.appendChild(ic); top.appendChild(mid);
+    pn.appendChild(top);
+
+    var main = kvBox([
+      ['ประเภท', isIn ? 'ได้รับงบ' : 'เบิกจ่าย'],
+      ['วันที่', thaiDate(r.date)],
+      ['หมวด', r.category],
+      ['เลขที่เอกสาร', r.ref],
+      ['หมายเหตุ', r.note]
+    ]);
+    if (main) pn.appendChild(main);
+
+    if (r.slip) {
+      var s = r.slip, inf = s.info || {};
+      var sc = el('div', 'slip');
+      var hd = el('div', 'slip-hd ' + (s.verified ? 'ok' : 'no'));
+      hd.appendChild(icon('fas ' + (s.verified ? 'fa-circle-check' : 'fa-paperclip')));
+      hd.appendChild(document.createTextNode(s.verified ? 'หลักฐานการโอน — ตรวจสอบกับธนาคารแล้ว' : 'หลักฐานการโอน — แนบรูปสลิป (ยังไม่ตรวจกับธนาคาร)'));
+      sc.appendChild(hd);
+
+      var when = inf.date ? thaiDate(inf.date) + (inf.time ? ' ' + inf.time + ' น.' : '') : '';
+      var kb = kvBox([
+        ['ผู้โอน', inf.sender_name ? inf.sender_name + (inf.bank_from_name ? ' · ' + inf.bank_from_name : '') : ''],
+        ['บัญชีผู้โอน', inf.sender_account],
+        ['ผู้รับ', inf.receiver_name ? inf.receiver_name + (inf.bank_to_name ? ' · ' + inf.bank_to_name : '') : ''],
+        ['บัญชีผู้รับ', inf.receiver_account],
+        ['วันเวลาที่โอน', when],
+        ['ค่าธรรมเนียม', inf.fee > 0 ? '฿' + baht(inf.fee) : ''],
+        ['เลขอ้างอิง', inf.trans_ref]
+      ]);
+      if (kb) sc.appendChild(kb);
+
+      if (s.img) {
+        var a = el('a', 'slip-img'); a.href = s.img; a.target = '_blank'; a.rel = 'noopener';
+        var im = el('img'); im.src = s.img; im.alt = 'รูปสลิปโอนเงิน'; im.loading = 'lazy';
+        a.appendChild(im);
+        sc.appendChild(a);
+        sc.appendChild(el('div', 'slip-cap', 'แตะที่รูปเพื่อดูภาพเต็ม'));
+      }
+      pn.appendChild(sc);
+    }
+
+    sheetEl.appendChild(bd); sheetEl.appendChild(pn);
+    document.body.appendChild(sheetEl);
+    document.body.style.overflow = 'hidden';
+    x.focus();
+  }
+
   /* ---------- รายการ ---------- */
   function filtered() {
     var q = state.q.trim().toLowerCase();
@@ -485,7 +606,8 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     }
     list.slice(0, state.shown).forEach(function (r) {
       var isIn = r.type === 'income';
-      var row = el('div', 'row' + (r.note ? ' has-note' : ''));
+      var row = el('div', 'row');
+      row.setAttribute('role', 'button'); row.tabIndex = 0;
       var ic = el('div', 'ico ' + (isIn ? 'in' : 'out')); ic.appendChild(icon('fas ' + (isIn ? 'fa-arrow-down' : 'fa-receipt')));
       var mid = el('div', 'mid');
       mid.appendChild(el('div', 'ttl', r.title));
@@ -496,19 +618,17 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
         if (!isIn && catColor[r.category]) tg.style.boxShadow = 'inset 3px 0 0 ' + catColor[r.category];
         meta.appendChild(tg);
       }
-      if (r.ref) meta.appendChild(el('span', null, 'เลขที่ ' + r.ref));
-      mid.appendChild(meta);
-      var noteEl = null;
-      if (r.note) {
-        noteEl = el('div', 'note', r.note); noteEl.hidden = true;
-        mid.appendChild(noteEl);
-        row.setAttribute('role', 'button'); row.tabIndex = 0;
-        var tgl = function () { noteEl.hidden = !noteEl.hidden; };
-        row.addEventListener('click', tgl);
-        row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tgl(); } });
+      if (r.slip) {
+        var sg = el('span', 'tag ' + (r.slip.verified ? 'ver' : 'att'));
+        sg.appendChild(icon('fas ' + (r.slip.verified ? 'fa-circle-check' : 'fa-paperclip')));
+        sg.appendChild(document.createTextNode(' ' + (r.slip.verified ? 'สลิปตรวจแล้ว' : 'มีสลิป')));
+        meta.appendChild(sg);
       }
+      mid.appendChild(meta);
       var am = el('div', 'amt' + (isIn ? ' in' : ''), (isIn ? '+' : '−') + '฿' + baht(r.amount));
       row.appendChild(ic); row.appendChild(mid); row.appendChild(am);
+      row.addEventListener('click', function () { openDetail(r); });
+      row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(r); } });
       box.appendChild(row);
     });
     var more = $('more');
