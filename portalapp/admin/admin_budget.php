@@ -78,7 +78,9 @@ function admin_verify_ajax(mysqli $conn, array $in): void
             }
         } catch (Throwable $e) {
             error_log('admin_budget verify: ' . $e->getMessage());
-            $out['message'] = 'ตรวจสลิปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+            // หน้านี้เป็นของแอดมิน จึงแสดงสาเหตุจริงเพื่อให้แก้ปัญหาได้ง่าย
+            $out['message'] = 'ตรวจสลิปไม่สำเร็จ: ' . get_class($e) . ' — ' . mb_substr($e->getMessage(), 0, 250)
+                . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')';
         }
     }
     echo json_encode($out, JSON_UNESCAPED_UNICODE);
@@ -225,7 +227,7 @@ function admin_post(mysqli $conn, array $in, string $by): array
         }
     } catch (Throwable $e) {
         error_log('admin_budget: ' . $e->getMessage());
-        return admin_fail('บันทึกไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
+        return admin_fail('บันทึกไม่สำเร็จ: ' . mb_substr($e->getMessage(), 0, 250) . ' (' . basename($e->getFile()) . ':' . $e->getLine() . ')');
     }
     return admin_fail('คำสั่งไม่ถูกต้อง');
 }
