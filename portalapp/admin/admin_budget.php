@@ -56,7 +56,7 @@ function thai_short_date(string $d): string
     return (int)$p[2] . ' ' . $m[(int)$p[1]] . ' ' . ((int)$p[0] + 543);
 }
 
-/** ตรวจสลิปด้วย AJAX (เรียกจากหน้าฟอร์มทันทีที่อ่าน QR ได้) — ตอบเป็น JSON แล้วจบ */
+/** ตรวจสลิปด้วย AJAX (ส่งรูปที่เลือกมาตรวจกับ Thunder ทันที) — ตอบเป็น JSON แล้วจบ */
 function admin_verify_ajax(mysqli $conn, array $in): void
 {
     header('Content-Type: application/json; charset=utf-8');
@@ -66,14 +66,19 @@ function admin_verify_ajax(mysqli $conn, array $in): void
         $out['message'] = 'เซสชันหมดอายุ กรุณารีเฟรชหน้าแล้วลองใหม่';
     } else {
         try {
-            $p = budget_slip_parse_qr((string)($in['slip_qr'] ?? ''));
-            if ($p === null) {
-                $out['message'] = 'ไม่พบ QR ตรวจสอบสลิปโอนเงินในรูปนี้';
-            } elseif (budget_slip_ref_used($conn, $p['ref'], (int)($in['id'] ?? 0))) {
-                $out['message'] = 'สลิปนี้ถูกบันทึกในรายการอื่นแล้ว';
+            $f = $_FILES['slip'] ?? null;
+            if (!$f || (int)($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file((string)$f['tmp_name'])) {
+                $out['message'] = 'อัปโหลดรูปสลิปไม่สำเร็จ (ไฟล์อาจใหญ่เกินที่เซิร์ฟเวอร์รับได้)';
             } else {
-                $res = $_SESSION['slip_cache'][$p['ref']] ?? budget_slip_verify($p);
-                if (!empty($res['ok'])) { $_SESSION['slip_cache'][$p['ref']] = $res; }
+                $res = budget_slip_verify_file((string)$f['tmp_name']);
+                if (!empty($res['ok'])) {
+                    $ref = (string)$res['info']['trans_ref'];
+                    if (budget_slip_ref_used($conn, $ref, (int)($in['id'] ?? 0))) {
+                        $res = ['ok' => false, 'message' => 'สลิปนี้ถูกบันทึกในรายการอื่นแล้ว', 'info' => null, 'raw' => null];
+                    } else {
+                        $_SESSION['slip_cache'][$ref] = $res;   // เก็บผลไว้ ตอนกดบันทึกจะไม่ต้องเรียก Thunder ซ้ำ (ประหยัดโควต้า)
+                    }
+                }
                 $out = ['ok' => !empty($res['ok']), 'message' => (string)$res['message'], 'info' => $res['info'] ?? null];
             }
         } catch (Throwable $e) {
@@ -105,32 +110,42 @@ function admin_post(mysqli $conn, array $in, string $by): array
                 }
                 $id = (int)($in['id'] ?? 0);
 
-                /* ---- สลิป: ตรวจกับ KBank (ถ้ามี QR) ---- */
+                /* ---- สลิป: ตรวจกับ Thunder (ถ้าฟอร์มแจ้งว่าตรวจแล้ว) ---- */
                 $sl = null;                       // null = ไม่แตะข้อมูลสลิปเดิม
-                $qr = trim((string)($in['slip_qr'] ?? ''));
+                $qr = trim((string)($in['slip_ref'] ?? ''));
                 if ($qr !== '') {
-                    $p = budget_slip_parse_qr($qr);
-                    if ($p === null) {
+                    if (!preg_match('/^[A-Za-z0-9]{10,40}$/', $qr)) {
                         $_SESSION['budget_old'] = $in;
-                        return admin_fail('อ่านข้อมูล QR บนสลิปไม่ถูกต้อง ลองเลือกรูปสลิปใหม่');
+                        return admin_fail('ข้อมูลสลิปไม่ถูกต้อง ลองเลือกรูปสลิปใหม่');
                     }
-                    if (budget_slip_ref_used($conn, $p['ref'], $id)) {
+                    if (budget_slip_ref_used($conn, $qr, $id)) {
                         $_SESSION['budget_old'] = $in;
-                        return admin_fail('สลิปนี้ถูกบันทึกในรายการอื่นแล้ว (เลขอ้างอิง ' . $p['ref'] . ')');
+                        return admin_fail('สลิปนี้ถูกบันทึกในรายการอื่นแล้ว (เลขอ้างอิง ' . $qr . ')');
                     }
-                    $res = $_SESSION['slip_cache'][$p['ref']] ?? budget_slip_verify($p);
+                    $res = $_SESSION['slip_cache'][$qr] ?? null;
+                    if ($res === null && !empty($_FILES['slip']['tmp_name']) && (int)($_FILES['slip']['error'] ?? 1) === UPLOAD_ERR_OK) {
+                        $res = budget_slip_verify_file((string)$_FILES['slip']['tmp_name']);   // แคชหมดอายุ → ตรวจซ้ำจากไฟล์ที่ส่งมา
+                    }
+                    if ($res === null) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail('หมดเวลาตรวจสลิป กรุณาเลือกรูปสลิปใหม่อีกครั้ง');
+                    }
                     if (empty($res['ok'])) {
                         $_SESSION['budget_old'] = $in;
                         return admin_fail((string)$res['message']);
                     }
-                    $_SESSION['slip_cache'][$p['ref']] = $res;
+                    if (($res['info']['trans_ref'] ?? '') !== $qr) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail('รูปสลิปไม่ตรงกับที่ตรวจไว้ กรุณาเลือกรูปใหม่');
+                    }
+                    $_SESSION['slip_cache'][$qr] = $res;
                     $sa = (float)($res['info']['amount'] ?? 0);
                     if ($sa > 0 && abs($sa - $d['amount']) > 0.004) {
                         $_SESSION['budget_old'] = $in;
                         return admin_fail('ยอดในฟอร์ม ฿' . number_format($d['amount'], 2) . ' ไม่ตรงกับยอดในสลิป ฿' . number_format($sa, 2));
                     }
                     $sl = [
-                        'ref'      => $p['ref'],
+                        'ref'      => $qr,
                         'verified' => 1,
                         'info'     => json_encode($res['info'], JSON_UNESCAPED_UNICODE),
                         'raw'      => (string)$res['raw'],
@@ -447,10 +462,10 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     </div>
 
     <div class="slipbox">
-      <input type="hidden" name="slip_qr" id="slipQr" value="">
+      <input type="hidden" name="slip_ref" id="slipRef" value="">
       <label class="pick" for="slipFile" style="cursor:pointer">
         <span class="ic"><i class="fas fa-file-invoice-dollar"></i></span>
-        <span class="tx"><b>แนบสลิปโอนเงิน</b>เลือกรูปสลิป K PLUS / ธนาคารอื่น ระบบอ่าน QR แล้วตรวจกับ KBank และกรอกยอด วันที่ ให้อัตโนมัติ</span>
+        <span class="tx"><b>แนบสลิปโอนเงิน</b>เลือกรูปสลิปจากแอปธนาคารใดก็ได้ ระบบตรวจกับธนาคารผ่าน Thunder แล้วกรอกยอด วันที่ ให้อัตโนมัติ</span>
         <span class="btn btn-gray btn-sm"><i class="fas fa-image"></i> เลือกรูป</span>
       </label>
       <input type="file" id="slipFile" name="slip" accept="image/jpeg,image/png,image/webp">
@@ -458,7 +473,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       <div class="slipimg<?= (!empty($form['slip']['img'])) ? ' show' : '' ?>" id="slipImgBox">
         <?php if (!empty($form['slip']['img'])): ?>
           <a href="<?= h($form['slip']['img']) ?>" target="_blank" rel="noopener"><img id="slipImg" src="<?= h($form['slip']['img']) ?>" alt="สลิปที่แนบไว้"></a>
-          <div class="hint" style="text-align:center">สลิปที่แนบไว้เดิม<?= !empty($form['slip']['verified']) ? ' (ตรวจกับ KBank แล้ว)' : '' ?> — เลือกรูปใหม่เพื่อแทนที่</div>
+          <div class="hint" style="text-align:center">สลิปที่แนบไว้เดิม<?= !empty($form['slip']['verified']) ? ' (ตรวจกับธนาคารแล้ว)' : '' ?> — เลือกรูปใหม่เพื่อแทนที่</div>
         <?php else: ?>
           <img id="slipImg" src="" alt="ตัวอย่างสลิป">
         <?php endif; ?>
@@ -550,25 +565,11 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 </div>
 
 <script>
-window.jsqrReady = new Promise(function (ok) {
-  var urls = ['https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js', 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js'];
-  (function next(i) {
-    if (window.jsQR) return ok(true);
-    if (i >= urls.length) return ok(false);
-    var sc = document.createElement('script');
-    sc.src = urls[i];
-    sc.onload = function () { window.jsQR ? ok(true) : next(i + 1); };
-    sc.onerror = function () { next(i + 1); };
-    document.head.appendChild(sc);
-  })(0);
-});
-</script>
-<script>
 (function () {
   var CSRF = <?= json_encode($csrf) ?>;
   var EDIT_ID = <?= (int)$form['id'] ?>;
   var file = document.getElementById('slipFile');
-  var qrIn = document.getElementById('slipQr');
+  var refIn = document.getElementById('slipRef');
   var st = document.getElementById('slipSt');
   var box = document.getElementById('slipImgBox');
   var form = document.getElementById('entryForm');
@@ -587,51 +588,6 @@ window.jsqrReady = new Promise(function (ok) {
       im.onerror = function () { URL.revokeObjectURL(url); no(new Error('load')); };
       im.src = url;
     });
-  }
-
-  /* อ่าน QR: QR บนสลิปมักเล็กและอยู่มุมล่าง จึงลองตัดบริเวณ + ขยายภาพหลายแบบ */
-  function decode(im) {
-    var W = im.naturalWidth, H = im.naturalHeight;
-    var regions = [[0, 0, 1, 1], [0, 0.5, 1, 0.5], [0.4, 0.55, 0.6, 0.45], [0.5, 0.7, 0.5, 0.3], [0, 0, 1, 0.5]];
-    var ks = [1, 2, 0.6, 3];
-    for (var i = 0; i < regions.length; i++) {
-      for (var j = 0; j < ks.length; j++) {
-        var r = regions[i], sw = W * r[2], sh = H * r[3];
-        var w = Math.round(sw * ks[j]), h = Math.round(sh * ks[j]);
-        var m = Math.max(w, h);
-        if (m < 200) continue;
-        if (m > 2400) { w = Math.round(w * 2400 / m); h = Math.round(h * 2400 / m); }
-        var c = document.createElement('canvas'); c.width = w; c.height = h;
-        var x = c.getContext('2d', { willReadFrequently: true });
-        x.fillStyle = '#fff'; x.fillRect(0, 0, w, h);
-        x.drawImage(im, W * r[0], H * r[1], sw, sh, 0, 0, w, h);
-        var d = x.getImageData(0, 0, w, h);
-        var q = window.jsQR && jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
-        if (q && q.data) return q.data;
-        // ลองอีกรอบแบบขาว-ดำคมชัด (ช่วยกรณีพื้นหลังสลิปเป็นไล่สี/ภาพเบลอ)
-        var px = d.data;
-        for (var t = 0; t < px.length; t += 4) {
-          var v = (px[t] * 0.299 + px[t + 1] * 0.587 + px[t + 2] * 0.114) < 140 ? 0 : 255;
-          px[t] = px[t + 1] = px[t + 2] = v;
-        }
-        q = window.jsQR && jsQR(px, w, h, { inversionAttempts: 'dontInvert' });
-        if (q && q.data) return q.data;
-      }
-    }
-    return '';
-  }
-
-  /* ใช้ตัวอ่านของเบราว์เซอร์ (BarcodeDetector) ก่อนถ้ามี แล้วค่อย fallback ไป jsQR */
-  function decodeAsync(im) {
-    var p = Promise.resolve('');
-    if (window.BarcodeDetector) {
-      try {
-        p = new BarcodeDetector({ formats: ['qr_code'] }).detect(im)
-          .then(function (r) { return r && r.length ? r[0].rawValue : ''; })
-          .catch(function () { return ''; });
-      } catch (e) { p = Promise.resolve(''); }
-    }
-    return p.then(function (v) { return v || window.jsqrReady.then(function () { return decode(im); }); });
   }
 
   /* ย่อรูปใหญ่ก่อนอัปโหลด (ฟรีโฮสต์มักจำกัดขนาดไฟล์) */
@@ -660,20 +616,23 @@ window.jsqrReady = new Promise(function (ok) {
     if (!nt.value.trim() && info.sender_name) nt.value = 'ผู้โอน: ' + info.sender_name + (info.time ? ' เวลา ' + info.time + ' น.' : '');
   }
 
-  function verify(payload, mine) {
-    show('load', '<i class="fas fa-spinner fa-spin"></i> กำลังตรวจสลิปกับ KBank…');
+  function verify(mine) {
+    var f = file.files && file.files[0];
+    if (!f) return;
+    show('load', '<i class="fas fa-spinner fa-spin"></i> กำลังตรวจสลิปกับธนาคารผ่าน Thunder…');
     var fd = new FormData();
     fd.append('csrf_token', CSRF); fd.append('action', 'verify_slip');
-    fd.append('slip_qr', payload); fd.append('id', String(EDIT_ID));
+    fd.append('id', String(EDIT_ID)); fd.append('slip', f);
     fetch(location.pathname, { method: 'POST', body: fd, credentials: 'same-origin' })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (mine !== seq) return;
         if (j.ok && j.info) {
           var i = j.info;
+          refIn.value = i.trans_ref;
           fill(i);
           show('good',
-            '<b><i class="fas fa-circle-check"></i> สลิปถูกต้อง ธนาคารยืนยันแล้ว</b>' +
+            '<b><i class="fas fa-circle-check"></i> สลิปถูกต้อง ตรวจกับธนาคารแล้ว</b>' +
             kv('จำนวนเงิน', '฿' + money(i.amount)) +
             kv('ผู้โอน', i.sender_name + (i.bank_from_name ? ' (' + i.bank_from_name + ')' : '')) +
             kv('ผู้รับ', i.receiver_name + (i.bank_to_name ? ' (' + i.bank_to_name + ')' : '')) +
@@ -681,43 +640,34 @@ window.jsqrReady = new Promise(function (ok) {
             kv('เลขอ้างอิง', i.trans_ref) +
             '<div class="hint" style="color:inherit;opacity:.8">เติมยอด วันที่ และรายการให้แล้ว ตรวจแก้ได้ก่อนกดบันทึก — ยอดต้องตรงกับสลิป</div>');
         } else {
-          qrIn.value = '';
+          refIn.value = '';
           show('err', '<b><i class="fas fa-circle-exclamation"></i> ตรวจสลิปไม่ผ่าน</b><br>' + esc(j.message || 'เกิดข้อผิดพลาด') +
             '<br><button type="button" class="lnk" id="slipRetry">ลองตรวจอีกครั้ง</button> · <button type="button" class="lnk" id="slipKeep">แนบรูปอย่างเดียว (ไม่ตรวจ)</button>');
-          $('slipRetry').onclick = function () { qrIn.value = payload; verify(payload, ++seq); };
-          $('slipKeep').onclick = function () { show('warn', 'แนบรูปสลิปอย่างเดียว — จะไม่มีเครื่องหมายตรวจสอบกับธนาคาร และต้องกรอกยอดเอง'); };
+          $('slipRetry').onclick = function () { verify(++seq); };
+          $('slipKeep').onclick = function () { show('warn', 'แนบรูปสลิปอย่างเดียว — จะไม่มีเครื่องหมายตรวจกับธนาคาร และต้องกรอกยอดเอง'); };
         }
       })
       .catch(function () {
         if (mine !== seq) return;
-        qrIn.value = '';
-        show('err', 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง');
+        refIn.value = '';
+        show('err', 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ หรือเซิร์ฟเวอร์ตอบกลับผิดปกติ ลองใหม่อีกครั้ง');
       });
   }
 
   file.addEventListener('change', function () {
     var f = file.files && file.files[0];
     var mine = ++seq;
-    qrIn.value = '';
+    refIn.value = '';
     if (!f) { st.className = 'slipst'; return; }
-    show('load', '<i class="fas fa-spinner fa-spin"></i> กำลังอ่าน QR บนสลิป…');
+    show('load', '<i class="fas fa-spinner fa-spin"></i> กำลังเตรียมรูปสลิป…');
     loadImage(f).then(function (o) {
       if (mine !== seq) return;
       box.classList.add('show');
       box.innerHTML = '<img id="slipImg" alt="ตัวอย่างสลิป">';   // แทนรูปเดิม (ถ้ามี) ด้วยตัวอย่างรูปใหม่
       $('slipImg').src = o.url;
-      return decodeAsync(o.img).catch(function () { return ''; }).then(function (payload) {
-       return shrink(o.img, f).then(function () {
+      return shrink(o.img, f).then(function () {
         if (mine !== seq) return;
-        if (!payload) {
-          show('warn', '<b>ไม่พบ QR บนสลิป</b><br>ใช้รูปสลิปต้นฉบับที่บันทึกจากแอปธนาคาร (ไม่ใช่ภาพแคปหน้าจอที่ย่อมาแล้ว) และให้เห็น QR ชัดเจน — หรือบันทึกต่อได้โดยแนบรูปอย่างเดียว (ไม่ตรวจกับธนาคาร และต้องกรอกยอดเอง)' +
-            '<div class="hint" style="color:inherit;opacity:.75">ข้อมูลตรวจสอบ: รูป ' + o.img.naturalWidth + '×' + o.img.naturalHeight +
-            ' px · ตัวอ่าน QR ' + (window.jsQR ? 'โหลดแล้ว' : 'โหลดไม่สำเร็จ (เช็กอินเทอร์เน็ต/CDN)') + '</div>');
-          return;
-        }
-        qrIn.value = payload;
-        verify(payload, mine);
-       });
+        verify(mine);
       });
     }).catch(function () {
       if (mine === seq) show('err', 'เปิดรูปนี้ไม่ได้ กรุณาเลือกไฟล์ JPG, PNG หรือ WEBP');
