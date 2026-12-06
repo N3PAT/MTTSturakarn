@@ -12,6 +12,6 @@
  * ห้ามเอาไฟล์ thunder_config.php ขึ้น GitHub หรือส่งให้ใคร
  */
 return [
-    'api_key'  => 'ใส่ API KEY ของ Thunder',
+    'api_key'  => '964a39ca-8779-4a27-98c0-6e43e0cfc1da',
     'base_url' => 'https://api.thunder.in.th/v2',   // ปกติไม่ต้องแก้
 ];
