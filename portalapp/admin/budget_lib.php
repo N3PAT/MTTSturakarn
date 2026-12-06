@@ -10,11 +10,11 @@
  *   คงเหลือ   = งบรวม - ใช้ไป
  *
  * ส่วนสลิป (เพิ่มใหม่)
- *   - แอดมินอัปโหลดรูปสลิป → อ่าน QR บนสลิป (ฝั่งเบราว์เซอร์) → ตรวจกับ KBank Open API
- *     (Slip Verification: POST /v1/verslip/kbank/verify ส่ง sendingBank + transRef)
+ *   - แอดมินอัปโหลดรูปสลิป → ส่งรูปให้ Thunder Slip Verification API (v2: POST /verify/bank)
+ *     Thunder อ่าน QR บนสลิปและตรวจกับธนาคารให้ (รองรับหลายธนาคาร)
  *   - เก็บรูปไว้ในโฟลเดอร์ budget_slips/ (ปิดไม่ให้เข้าตรง ต้องผ่าน budget_slip.php)
  *   - เก็บผลตรวจแบบย่อ (slip_info) และ JSON เต็มจากธนาคาร (slip_raw) ลงตาราง
- *   - ค่าตั้งของ K API อยู่ในไฟล์ kbank_config.php (โฟลเดอร์หลักที่เดียว) ดู kbank_config.sample.php
+ *   - ค่าตั้ง API key อยู่ในไฟล์ thunder_config.php (โฟลเดอร์หลักที่เดียว) ดู thunder_config.sample.php
  */
 
 const BUDGET_MAX_AMOUNT = 99999999.99;
@@ -204,7 +204,7 @@ function budget_validate(array $in): array
 }
 
 /* =====================================================================
- *  สลิป: อ่าน QR / ตรวจกับ KBank / เก็บรูป
+ *  สลิป: ตรวจกับ Thunder API / เก็บรูป
  * ===================================================================== */
 
 /** ชื่อธนาคารจากรหัส 3 หลัก */
@@ -221,43 +221,6 @@ function budget_bank_name(string $code): string
     return $m[$code] ?? ($code !== '' ? 'ธนาคารรหัส ' . $code : '');
 }
 
-/** แยก TLV แบบ EMV (แท็ก 2 หลัก + ความยาว 2 หลัก + ค่า) */
-function budget_tlv(string $s): array
-{
-    $out = [];
-    $i = 0;
-    $n = strlen($s);
-    while ($i + 4 <= $n) {
-        $tag = substr($s, $i, 2);
-        $len = substr($s, $i + 2, 2);
-        if (!ctype_digit($tag) || !ctype_digit($len)) { return []; }
-        $len = (int)$len;
-        $val = substr($s, $i + 4, $len);
-        if (strlen($val) !== $len) { return []; }
-        $out[$tag] = $val;
-        $i += 4 + $len;
-    }
-    return $out;
-}
-
-/**
- * อ่านข้อความใน QR ของสลิปโอน → ['bank' => '014', 'ref' => '...'] หรือ null
- * รูปแบบ: 00{len}[ 00 06 000001 | 01 03 {ธนาคารผู้ส่ง} | 02 {len} {transRef} ] 5102TH 9104{CRC}
- */
-function budget_slip_parse_qr(string $payload): ?array
-{
-    $payload = trim($payload);
-    if ($payload === '' || strlen($payload) > 300) { return null; }
-    $top = budget_tlv($payload);
-    if (!isset($top['00'])) { return null; }
-    $in = budget_tlv($top['00']);
-    $bank = $in['01'] ?? '';
-    $ref  = $in['02'] ?? '';
-    if (!preg_match('/^\d{3}$/', $bank)) { return null; }
-    if (!preg_match('/^[A-Za-z0-9]{10,40}$/', $ref)) { return null; }
-    return ['bank' => $bank, 'ref' => $ref];
-}
-
 /** เลขอ้างอิงนี้ถูกบันทึกในรายการอื่นแล้วหรือยัง (กันสลิปซ้ำ) */
 function budget_slip_ref_used(mysqli $conn, string $ref, int $exceptId = 0): bool
 {
@@ -269,38 +232,14 @@ function budget_slip_ref_used(mysqli $conn, string $ref, int $exceptId = 0): boo
     return (bool)$found;
 }
 
-/** ค่าตั้ง K API จาก kbank_config.php (null = ยังไม่ได้ตั้ง) */
-function budget_kbank_config(): ?array
+/** ค่าตั้ง Thunder API จาก thunder_config.php (null = ยังไม่ได้ตั้ง) */
+function budget_thunder_config(): ?array
 {
-    $f = budget_base_dir() . '/kbank_config.php';
+    $f = budget_base_dir() . '/thunder_config.php';
     if (!is_file($f)) { return null; }
     $c = require $f;
-    if (!is_array($c) || empty($c['consumer_key']) || empty($c['consumer_secret'])) { return null; }
+    if (!is_array($c) || empty($c['api_key'])) { return null; }
     return $c;
-}
-
-/** เรียก HTTP ด้วย cURL (รองรับ mTLS ตามใบรับรองของ KBank) → [status, body, error] */
-function budget_http(string $url, array $headers, string $body, array $cfg): array
-{
-    if (!function_exists('curl_init')) { return [0, '', 'เซิร์ฟเวอร์ไม่มี cURL']; }
-    $ch = curl_init($url);
-    $opt = [
-        CURLOPT_POST           => true,
-        CURLOPT_POSTFIELDS     => $body,
-        CURLOPT_HTTPHEADER     => $headers,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_CONNECTTIMEOUT => 10,
-        CURLOPT_TIMEOUT        => 25,
-    ];
-    if (!empty($cfg['cert_path'])) { $opt[CURLOPT_SSLCERT] = $cfg['cert_path']; }
-    if (!empty($cfg['key_path']))  { $opt[CURLOPT_SSLKEY]  = $cfg['key_path']; }
-    if (!empty($cfg['key_password'])) { $opt[CURLOPT_KEYPASSWD] = $cfg['key_password']; }
-    curl_setopt_array($ch, $opt);
-    $resp = curl_exec($ch);
-    $err  = $resp === false ? curl_error($ch) : '';
-    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
-    return [$code, $resp === false ? '' : (string)$resp, $err];
 }
 
 function budget_ensure_slip_dir(): bool
@@ -316,40 +255,6 @@ function budget_ensure_slip_dir(): bool
     return true;
 }
 
-/** ขอ access token (OAuth2 client credentials) และเก็บแคชไว้ ~20 นาที → [token|null, error|null] */
-function budget_kbank_token(array $cfg): array
-{
-    $cacheFile = budget_slip_dir() . '/.kbank_token.json';
-    if (is_file($cacheFile)) {
-        $c = json_decode((string)@file_get_contents($cacheFile), true);
-        if (is_array($c) && !empty($c['token']) && (int)($c['exp'] ?? 0) > time() + 30) {
-            return [(string)$c['token'], null];
-        }
-    }
-
-    $base = rtrim((string)($cfg['base_url'] ?? 'https://openapi.kasikornbank.com'), '/');
-    $path = (string)($cfg['token_path'] ?? '/v2/oauth/token');
-    $headers = [
-        'Authorization: Basic ' . base64_encode($cfg['consumer_key'] . ':' . $cfg['consumer_secret']),
-        'Content-Type: application/x-www-form-urlencoded',
-    ];
-    foreach ((array)($cfg['extra_headers'] ?? []) as $h) { $headers[] = (string)$h; }
-
-    [$st, $body, $err] = budget_http($base . $path, $headers, 'grant_type=client_credentials', $cfg);
-    if ($err !== '') { return [null, 'เชื่อมต่อ KBank ไม่ได้: ' . $err]; }
-    $j = json_decode($body, true);
-    if ($st !== 200 || !is_array($j) || empty($j['access_token'])) {
-        error_log('kbank token HTTP ' . $st . ' ' . substr($body, 0, 300));
-        return [null, 'ขอ token จาก KBank ไม่สำเร็จ (HTTP ' . $st . ') ตรวจ consumer key/secret และใบรับรอง'];
-    }
-    $ttl = (int)($j['expires_in'] ?? 1200);
-    $ttl = max(120, min(1200, $ttl - 60));
-    if (budget_ensure_slip_dir()) {
-        @file_put_contents($cacheFile, json_encode(['token' => $j['access_token'], 'exp' => time() + $ttl]), LOCK_EX);
-    }
-    return [(string)$j['access_token'], null];
-}
-
 /** หยิบค่าแรกที่ไม่ว่างจากหลายชื่อคีย์ */
 function budget_pick($arr, array $keys): string
 {
@@ -362,7 +267,7 @@ function budget_pick($arr, array $keys): string
     return '';
 }
 
-/** วันที่/เวลาจากสลิป → [Y-m-d, H:i] (รองรับ 20241225, ISO, ปี พ.ศ.) */
+/** วันที่/เวลาจากสลิป → [Y-m-d, H:i] (รองรับ ISO 8601, 20241225 และปี พ.ศ.) */
 function budget_slip_datetime(string $date, string $time): array
 {
     $d = '';
@@ -381,103 +286,128 @@ function budget_slip_datetime(string $date, string $time): array
     return [$d, $t];
 }
 
-/** ทำผลตอบกลับของ KBank ให้เป็นรูปแบบย่อที่ใช้แสดงผล (อ่านหลายชื่อคีย์เผื่อรูปแบบต่างกัน) */
-function budget_slip_normalize(array $j, array $p): array
+/** ทำผลตอบกลับของ Thunder (data.rawSlip) ให้เป็นรูปแบบย่อที่ใช้แสดงผล */
+function budget_slip_normalize(array $j): array
 {
-    $d = (isset($j['data']) && is_array($j['data'])) ? $j['data'] : $j;
-    $s = (isset($d['sender']) && is_array($d['sender'])) ? $d['sender'] : [];
-    $r = (isset($d['receiver']) && is_array($d['receiver'])) ? $d['receiver'] : [];
+    $d = (isset($j['data']) && is_array($j['data'])) ? $j['data'] : [];
+    $s = (isset($d['rawSlip']) && is_array($d['rawSlip'])) ? $d['rawSlip'] : [];
 
-    $acct = function (array $x): string {
-        $v = budget_pick($x['account'] ?? [], ['value', 'no', 'number']);
-        if ($v === '') { $v = budget_pick($x['proxy'] ?? [], ['value']); }
-        if ($v === '') { $v = budget_pick($x, ['accountNo', 'accountNumber']); }
-        return $v;
+    $party = function ($x): array {
+        $x = is_array($x) ? $x : [];
+        $bank = (isset($x['bank']) && is_array($x['bank'])) ? $x['bank'] : [];
+        $acc  = (isset($x['account']) && is_array($x['account'])) ? $x['account'] : [];
+        $nm   = (isset($acc['name']) && is_array($acc['name'])) ? $acc['name'] : [];
+        $no = budget_pick($acc['bank'] ?? [], ['account']);
+        if ($no === '') { $no = budget_pick($acc['proxy'] ?? [], ['account']); }
+        $id = budget_pick($bank, ['id']);
+        return [
+            'bank_id'   => $id,
+            'bank_name' => budget_pick($bank, ['name']) ?: budget_bank_name($id),
+            'name'      => budget_pick($nm, ['th', 'en']),
+            'account'   => $no,
+        ];
     };
+    $snd = $party($s['sender'] ?? []);
+    $rcv = $party($s['receiver'] ?? []);
 
-    $from = budget_pick($d, ['sendingBank']) ?: $p['bank'];
-    $to   = budget_pick($d, ['receivingBank']);
-    [$date, $time] = budget_slip_datetime(
-        budget_pick($d, ['transDate', 'transactionDate', 'date']),
-        budget_pick($d, ['transTime', 'transactionTime', 'time'])
-    );
-    $amt = str_replace(',', '', budget_pick($d, ['amount', 'paidLocalAmount']));
-    $fee = str_replace(',', '', budget_pick($d, ['transFeeAmount', 'fee']));
+    [$date, $time] = budget_slip_datetime(budget_pick($s, ['date']), '');
+    $amt = '';
+    if (isset($s['amount']) && is_array($s['amount'])) { $amt = budget_pick($s['amount'], ['amount']); }
+    if ($amt === '') { $amt = budget_pick($d, ['amountInSlip']); }
+    $fee = budget_pick($s, ['fee']);
 
     return [
-        'trans_ref'        => budget_pick($d, ['transRef']) ?: $p['ref'],
-        'bank_from'        => $from,
-        'bank_from_name'   => budget_bank_name($from),
-        'bank_to'          => $to,
-        'bank_to_name'     => $to !== '' ? budget_bank_name($to) : '',
-        'sender_name'      => budget_pick($s, ['displayName', 'name', 'accountName']),
-        'sender_account'   => $acct($s),
-        'receiver_name'    => budget_pick($r, ['displayName', 'name', 'accountName']),
-        'receiver_account' => $acct($r),
+        'trans_ref'        => budget_pick($s, ['transRef']),
+        'bank_from'        => $snd['bank_id'],
+        'bank_from_name'   => $snd['bank_name'],
+        'bank_to'          => $rcv['bank_id'],
+        'bank_to_name'     => $rcv['bank_name'],
+        'sender_name'      => $snd['name'],
+        'sender_account'   => $snd['account'],
+        'receiver_name'    => $rcv['name'],
+        'receiver_account' => $rcv['account'],
         'amount'           => is_numeric($amt) ? round((float)$amt, 2) : 0.0,
         'fee'              => is_numeric($fee) ? round((float)$fee, 2) : 0.0,
         'date'             => $date,
         'time'             => $time,
-        'ref1'             => budget_pick($d, ['ref1']),
-        'ref2'             => budget_pick($d, ['ref2']),
-        'ref3'             => budget_pick($d, ['ref3']),
+        'ref1'             => budget_pick($s, ['ref1']),
+        'ref2'             => budget_pick($s, ['ref2']),
+        'ref3'             => budget_pick($s, ['ref3']),
     ];
 }
 
 /**
- * ตรวจสลิปกับ KBank Open API
+ * ส่งรูปสลิปให้ Thunder ตรวจ (POST /v2/verify/bank แบบอัปโหลดรูป)
  * คืน ['ok'=>bool, 'message'=>string, 'info'=>array|null, 'raw'=>string|null]
  */
-function budget_slip_verify(array $p): array
+function budget_slip_verify_file(string $tmp): array
 {
     $fail = function (string $m): array { return ['ok' => false, 'message' => $m, 'info' => null, 'raw' => null]; };
 
-    $cfg = budget_kbank_config();
+    $cfg = budget_thunder_config();
     if ($cfg === null) {
-        return $fail('ยังไม่ได้ตั้งค่า K API — สร้างไฟล์ kbank_config.php (ดู kbank_config.sample.php)');
+        return $fail('ยังไม่ได้ตั้งค่า Thunder API — สร้างไฟล์ thunder_config.php (ดู thunder_config.sample.php)');
     }
-    [$token, $err] = budget_kbank_token($cfg);
-    if ($token === null) { return $fail((string)$err); }
-
-    $base = rtrim((string)($cfg['base_url'] ?? 'https://openapi.kasikornbank.com'), '/');
-    $path = (string)($cfg['verify_path'] ?? '/v1/verslip/kbank/verify');
-    $body = json_encode([
-        'rqUID' => bin2hex(random_bytes(16)),
-        'rqDt'  => date('c'),
-        'data'  => ['sendingBank' => $p['bank'], 'transRef' => $p['ref']],
-    ], JSON_UNESCAPED_UNICODE);
-    $headers = [
-        'Authorization: Bearer ' . $token,
-        'Content-Type: application/json',
-    ];
-    foreach ((array)($cfg['extra_headers'] ?? []) as $h) { $headers[] = (string)$h; }
-
-    [$st, $resp, $cerr] = budget_http($base . $path, $headers, (string)$body, $cfg);
-    if ($cerr !== '') { return $fail('เชื่อมต่อ KBank ไม่ได้: ' . $cerr); }
-    if ($st === 401) {
-        @unlink(budget_slip_dir() . '/.kbank_token.json');
-        return $fail('KBank ปฏิเสธการยืนยันตัวตน (401) ลองใหม่อีกครั้ง');
+    if (!function_exists('curl_init') || !class_exists('CURLFile')) {
+        return $fail('เซิร์ฟเวอร์ไม่มี cURL จึงเรียก Thunder ไม่ได้');
     }
-    $j = json_decode($resp, true);
+    if (!is_file($tmp)) { return $fail('ไม่พบไฟล์รูปสลิป'); }
+    if (filesize($tmp) > 4194304) { return $fail('รูปสลิปใหญ่เกิน 4 MB (Thunder รับได้ไม่เกิน 4 MB)'); }
+
+    $img = @getimagesize($tmp);
+    $mime = '';
+    $ext = '';
+    if ($img) {
+        if ($img[2] === IMAGETYPE_JPEG) { $mime = 'image/jpeg'; $ext = 'jpg'; }
+        elseif ($img[2] === IMAGETYPE_PNG) { $mime = 'image/png'; $ext = 'png'; }
+        elseif (defined('IMAGETYPE_WEBP') && $img[2] === IMAGETYPE_WEBP) { $mime = 'image/webp'; $ext = 'webp'; }
+    }
+    if ($mime === '') { return $fail('รองรับเฉพาะรูป JPG, PNG หรือ WEBP'); }
+
+    $url = rtrim((string)($cfg['base_url'] ?? 'https://api.thunder.in.th/v2'), '/') . '/verify/bank';
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_POST           => true,
+        CURLOPT_POSTFIELDS     => ['image' => new CURLFile($tmp, $mime, 'slip.' . $ext)],
+        CURLOPT_HTTPHEADER     => ['Authorization: Bearer ' . $cfg['api_key']],
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_CONNECTTIMEOUT => 10,
+        CURLOPT_TIMEOUT        => 40,
+    ]);
+    $resp = curl_exec($ch);
+    $cerr = $resp === false ? curl_error($ch) : '';
+    $st   = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($resp === false) { return $fail('เชื่อมต่อ Thunder ไม่ได้: ' . $cerr); }
+    $j = json_decode((string)$resp, true);
     if (!is_array($j)) {
-        error_log('kbank verify HTTP ' . $st . ' ' . substr($resp, 0, 300));
-        return $fail('KBank ตอบกลับผิดรูปแบบ (HTTP ' . $st . ')');
+        error_log('thunder verify HTTP ' . $st . ' ' . substr((string)$resp, 0, 300));
+        return $fail('Thunder ตอบกลับผิดรูปแบบ (HTTP ' . $st . ')');
     }
 
-    $msg = strtoupper(trim(budget_pick($j, ['statusMessage', 'status_message'])));
-    $dataOk = isset($j['data']) && is_array($j['data']) && !empty($j['data']);
-    if ($st !== 200 || $msg !== 'SUCCESS' || !$dataOk) {
-        $why = budget_pick($j, ['statusMessage', 'statusDesc', 'message']);
-        error_log('kbank verify not ok HTTP ' . $st . ' ' . substr($resp, 0, 300));
-        return $fail('KBank ไม่พบหรือไม่ยืนยันสลิปนี้' . ($why !== '' ? ' (' . $why . ')' : ''));
+    if (empty($j['success'])) {
+        $code = (string)($j['error']['code'] ?? '');
+        $msg  = (string)($j['error']['message'] ?? '');
+        static $th = [
+            'MISSING_API_KEY'      => 'ไม่ได้ส่ง API key',
+            'INVALID_API_KEY'      => 'API key ไม่ถูกต้อง ตรวจไฟล์ thunder_config.php',
+            'IP_NOT_ALLOWED'       => 'IP ของเซิร์ฟเวอร์นี้ไม่อยู่ใน IP Whitelist ของ Thunder (ตั้งค่าในแดชบอร์ด Thunder)',
+            'QUOTA_EXCEEDED'       => 'โควต้าตรวจสลิปของ Thunder หมดแล้ว',
+            'BRANCH_INACTIVE'      => 'API key นี้ถูกปิดใช้งาน',
+            'SLIP_NOT_FOUND'       => 'ไม่พบ QR ในรูป หรือสลิปนี้ตรวจไม่พบในระบบธนาคาร',
+            'SLIP_PENDING'         => 'สลิปธนาคารกรุงเทพที่เพิ่งโอนยังตรวจไม่ได้ รอสักครู่แล้วลองใหม่',
+            'IMAGE_SIZE_TOO_LARGE' => 'รูปสลิปใหญ่เกิน 4 MB',
+            'INVALID_IMAGE_FORMAT' => 'ไฟล์นี้ไม่ใช่รูปภาพที่ถูกต้อง',
+        ];
+        error_log('thunder verify not ok HTTP ' . $st . ' ' . substr((string)$resp, 0, 300));
+        $txt = $th[$code] ?? ($msg !== '' ? $msg : 'ตรวจสลิปไม่ผ่าน');
+        return $fail($txt . ($code !== '' ? ' [' . $code . ']' : ''));
     }
 
-    return [
-        'ok'      => true,
-        'message' => 'ตรวจสอบกับ KBank แล้ว',
-        'info'    => budget_slip_normalize($j, $p),
-        'raw'     => $resp,
-    ];
+    $info = budget_slip_normalize($j);
+    if ($info['trans_ref'] === '') { return $fail('Thunder ไม่ส่งเลขอ้างอิงสลิปกลับมา'); }
+    return ['ok' => true, 'message' => 'ตรวจสอบสลิปแล้ว', 'info' => $info, 'raw' => (string)$resp];
 }
 
 /** เก็บรูปสลิปที่อัปโหลด → [ชื่อไฟล์|null, ข้อความผิดพลาด|null] */
