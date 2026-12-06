@@ -547,7 +547,20 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 
 </div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
+<script>
+window.jsqrReady = new Promise(function (ok) {
+  var urls = ['https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js', 'https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js'];
+  (function next(i) {
+    if (window.jsQR) return ok(true);
+    if (i >= urls.length) return ok(false);
+    var sc = document.createElement('script');
+    sc.src = urls[i];
+    sc.onload = function () { window.jsQR ? ok(true) : next(i + 1); };
+    sc.onerror = function () { next(i + 1); };
+    document.head.appendChild(sc);
+  })(0);
+});
+</script>
 <script>
 (function () {
   var CSRF = <?= json_encode($csrf) ?>;
@@ -593,6 +606,14 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
         var d = x.getImageData(0, 0, w, h);
         var q = window.jsQR && jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
         if (q && q.data) return q.data;
+        // ลองอีกรอบแบบขาว-ดำคมชัด (ช่วยกรณีพื้นหลังสลิปเป็นไล่สี/ภาพเบลอ)
+        var px = d.data;
+        for (var t = 0; t < px.length; t += 4) {
+          var v = (px[t] * 0.299 + px[t + 1] * 0.587 + px[t + 2] * 0.114) < 140 ? 0 : 255;
+          px[t] = px[t + 1] = px[t + 2] = v;
+        }
+        q = window.jsQR && jsQR(px, w, h, { inversionAttempts: 'dontInvert' });
+        if (q && q.data) return q.data;
       }
     }
     return '';
@@ -608,7 +629,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
           .catch(function () { return ''; });
       } catch (e) { p = Promise.resolve(''); }
     }
-    return p.then(function (v) { return v || decode(im); });
+    return p.then(function (v) { return v || window.jsqrReady.then(function () { return decode(im); }); });
   }
 
   /* ย่อรูปใหญ่ก่อนอัปโหลด (ฟรีโฮสต์มักจำกัดขนาดไฟล์) */
@@ -687,7 +708,9 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
        return shrink(o.img, f).then(function () {
         if (mine !== seq) return;
         if (!payload) {
-          show('warn', '<b>ไม่พบ QR บนสลิป</b><br>ถ้าเป็นสลิปจริง ลองใช้ภาพต้นฉบับที่เห็น QR ชัดเจน — หรือบันทึกต่อได้โดยแนบรูปอย่างเดียว (ไม่ตรวจกับธนาคาร และต้องกรอกยอดเอง)');
+          show('warn', '<b>ไม่พบ QR บนสลิป</b><br>ใช้รูปสลิปต้นฉบับที่บันทึกจากแอปธนาคาร (ไม่ใช่ภาพแคปหน้าจอที่ย่อมาแล้ว) และให้เห็น QR ชัดเจน — หรือบันทึกต่อได้โดยแนบรูปอย่างเดียว (ไม่ตรวจกับธนาคาร และต้องกรอกยอดเอง)' +
+            '<div class="hint" style="color:inherit;opacity:.75">ข้อมูลตรวจสอบ: รูป ' + o.img.naturalWidth + '×' + o.img.naturalHeight +
+            ' px · ตัวอ่าน QR ' + (window.jsQR ? 'โหลดแล้ว' : 'โหลดไม่สำเร็จ (เช็กอินเทอร์เน็ต/CDN)') + '</div>');
           return;
         }
         qrIn.value = payload;
