@@ -56,6 +56,35 @@ function thai_short_date(string $d): string
     return (int)$p[2] . ' ' . $m[(int)$p[1]] . ' ' . ((int)$p[0] + 543);
 }
 
+/** ตรวจสลิปด้วย AJAX (เรียกจากหน้าฟอร์มทันทีที่อ่าน QR ได้) — ตอบเป็น JSON แล้วจบ */
+function admin_verify_ajax(mysqli $conn, array $in): void
+{
+    header('Content-Type: application/json; charset=utf-8');
+    $out = ['ok' => false, 'message' => 'คำสั่งไม่ถูกต้อง'];
+    $tok = (string)($in['csrf_token'] ?? '');
+    if ($tok === '' || !hash_equals((string)($_SESSION['csrf_token'] ?? ''), $tok)) {
+        $out['message'] = 'เซสชันหมดอายุ กรุณารีเฟรชหน้าแล้วลองใหม่';
+    } else {
+        try {
+            $p = budget_slip_parse_qr((string)($in['slip_qr'] ?? ''));
+            if ($p === null) {
+                $out['message'] = 'ไม่พบ QR ตรวจสอบสลิปโอนเงินในรูปนี้';
+            } elseif (budget_slip_ref_used($conn, $p['ref'], (int)($in['id'] ?? 0))) {
+                $out['message'] = 'สลิปนี้ถูกบันทึกในรายการอื่นแล้ว';
+            } else {
+                $res = $_SESSION['slip_cache'][$p['ref']] ?? budget_slip_verify($p);
+                if (!empty($res['ok'])) { $_SESSION['slip_cache'][$p['ref']] = $res; }
+                $out = ['ok' => !empty($res['ok']), 'message' => (string)$res['message'], 'info' => $res['info'] ?? null];
+            }
+        } catch (Throwable $e) {
+            error_log('admin_budget verify: ' . $e->getMessage());
+            $out['message'] = 'ตรวจสลิปไม่สำเร็จ กรุณาลองใหม่อีกครั้ง';
+        }
+    }
+    echo json_encode($out, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 /* ===================== การทำงานของแอดมิน ===================== */
 function admin_post(mysqli $conn, array $in, string $by): array
 {
@@ -73,34 +102,125 @@ function admin_post(mysqli $conn, array $in, string $by): array
                     return admin_fail($err);
                 }
                 $id = (int)($in['id'] ?? 0);
-                if ($id > 0) {
+
+                /* ---- สลิป: ตรวจกับ KBank (ถ้ามี QR) ---- */
+                $sl = null;                       // null = ไม่แตะข้อมูลสลิปเดิม
+                $qr = trim((string)($in['slip_qr'] ?? ''));
+                if ($qr !== '') {
+                    $p = budget_slip_parse_qr($qr);
+                    if ($p === null) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail('อ่านข้อมูล QR บนสลิปไม่ถูกต้อง ลองเลือกรูปสลิปใหม่');
+                    }
+                    if (budget_slip_ref_used($conn, $p['ref'], $id)) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail('สลิปนี้ถูกบันทึกในรายการอื่นแล้ว (เลขอ้างอิง ' . $p['ref'] . ')');
+                    }
+                    $res = $_SESSION['slip_cache'][$p['ref']] ?? budget_slip_verify($p);
+                    if (empty($res['ok'])) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail((string)$res['message']);
+                    }
+                    $_SESSION['slip_cache'][$p['ref']] = $res;
+                    $sa = (float)($res['info']['amount'] ?? 0);
+                    if ($sa > 0 && abs($sa - $d['amount']) > 0.004) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail('ยอดในฟอร์ม ฿' . number_format($d['amount'], 2) . ' ไม่ตรงกับยอดในสลิป ฿' . number_format($sa, 2));
+                    }
+                    $sl = [
+                        'ref'      => $p['ref'],
+                        'verified' => 1,
+                        'info'     => json_encode($res['info'], JSON_UNESCAPED_UNICODE),
+                        'raw'      => (string)$res['raw'],
+                        'at'       => date('Y-m-d H:i:s'),
+                    ];
+                }
+
+                /* ---- สลิป: เก็บรูป ---- */
+                $newFile = null;
+                if (!empty($_FILES['slip']) && (int)($_FILES['slip']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                    [$newFile, $ferr] = budget_slip_store($_FILES['slip']);
+                    if ($newFile === null) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail((string)$ferr);
+                    }
+                    if ($sl === null) {   // เปลี่ยนรูปโดยไม่มีผลตรวจ → ล้างผลตรวจเก่า (ไม่ตรงกับรูปใหม่แล้ว)
+                        $sl = ['ref' => null, 'verified' => 0, 'info' => null, 'raw' => null, 'at' => null];
+                    }
+                }
+
+                $oldFile = null;
+                try {
+                    if ($id > 0) {
+                        $q = $conn->prepare('SELECT slip_file FROM budget_entries WHERE id = ?');
+                        $q->bind_param('i', $id);
+                        $q->execute();
+                        $oldFile = ($q->get_result()->fetch_assoc()['slip_file'] ?? null);
+                        $q->close();
+
+                        $set = "entry_type = ?, entry_date = ?, category = ?, title = ?, amount = ?, doc_ref = NULLIF(?, ''), note = NULLIF(?, '')";
+                        $types = 'ssssdss';
+                        $vals = [$d['type'], $d['date'], $d['category'], $d['title'], $d['amount'], $d['ref'], $d['note']];
+                        if ($sl !== null) {
+                            $set .= ', slip_ref = ?, slip_verified = ?, slip_info = ?, slip_raw = ?, slip_at = ?';
+                            $types .= 'sisss';
+                            array_push($vals, $sl['ref'], $sl['verified'], $sl['info'], $sl['raw'], $sl['at']);
+                        }
+                        if ($newFile !== null) {
+                            $set .= ', slip_file = ?';
+                            $types .= 's';
+                            $vals[] = $newFile;
+                        }
+                        $types .= 'i';
+                        $vals[] = $id;
+                        $st = $conn->prepare("UPDATE budget_entries SET $set WHERE id = ?");
+                        $st->bind_param($types, ...$vals);
+                        $st->execute();
+                        $st->close();
+                        if ($newFile !== null && $oldFile && $oldFile !== $newFile) { budget_slip_delete($oldFile); }
+                        if ($sl !== null && $sl['ref']) { unset($_SESSION['slip_cache'][$sl['ref']]); }
+                        return admin_ok('แก้ไขรายการแล้ว');
+                    }
+
                     $st = $conn->prepare(
-                        "UPDATE budget_entries
-                            SET entry_type = ?, entry_date = ?, category = ?, title = ?, amount = ?,
-                                doc_ref = NULLIF(?, ''), note = NULLIF(?, '')
-                          WHERE id = ?"
+                        "INSERT INTO budget_entries
+                            (entry_type, entry_date, category, title, amount, doc_ref, note, created_by,
+                             slip_file, slip_ref, slip_verified, slip_info, slip_raw, slip_at)
+                         VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?)"
                     );
-                    $st->bind_param('ssssdssi', $d['type'], $d['date'], $d['category'], $d['title'], $d['amount'], $d['ref'], $d['note'], $id);
+                    $sv = $sl['verified'] ?? 0;
+                    $sr = $sl['ref'] ?? null;
+                    $si = $sl['info'] ?? null;
+                    $sw = $sl['raw'] ?? null;
+                    $sa2 = $sl['at'] ?? null;
+                    $st->bind_param('ssssdsssssisss', $d['type'], $d['date'], $d['category'], $d['title'], $d['amount'],
+                        $d['ref'], $d['note'], $by, $newFile, $sr, $sv, $si, $sw, $sa2);
                     $st->execute();
                     $st->close();
-                    return admin_ok('แก้ไขรายการแล้ว');
+                    if ($sr) { unset($_SESSION['slip_cache'][$sr]); }
+                    return admin_ok($d['type'] === 'income' ? 'บันทึกงบที่ได้รับแล้ว' : 'บันทึกรายการเบิกจ่ายแล้ว');
+                } catch (Throwable $e) {
+                    if ($newFile !== null) { budget_slip_delete($newFile); }   // DB ไม่สำเร็จ → ไม่ทิ้งไฟล์ค้าง
+                    if ($e instanceof mysqli_sql_exception && (int)$e->getCode() === 1062) {
+                        $_SESSION['budget_old'] = $in;
+                        return admin_fail('สลิปนี้ถูกบันทึกในรายการอื่นแล้ว');
+                    }
+                    throw $e;
                 }
-                $st = $conn->prepare(
-                    "INSERT INTO budget_entries (entry_type, entry_date, category, title, amount, doc_ref, note, created_by)
-                     VALUES (?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), ?)"
-                );
-                $st->bind_param('ssssdsss', $d['type'], $d['date'], $d['category'], $d['title'], $d['amount'], $d['ref'], $d['note'], $by);
-                $st->execute();
-                $st->close();
-                return admin_ok($d['type'] === 'income' ? 'บันทึกงบที่ได้รับแล้ว' : 'บันทึกรายการเบิกจ่ายแล้ว');
 
             case 'delete':
                 $id = (int)($in['id'] ?? 0);
                 if ($id <= 0) { return admin_fail('ไม่พบรายการที่จะลบ'); }
+                $q = $conn->prepare('SELECT slip_file FROM budget_entries WHERE id = ?');
+                $q->bind_param('i', $id);
+                $q->execute();
+                $oldFile = ($q->get_result()->fetch_assoc()['slip_file'] ?? null);
+                $q->close();
                 $st = $conn->prepare('DELETE FROM budget_entries WHERE id = ?');
                 $st->bind_param('i', $id);
                 $st->execute();
                 $st->close();
+                budget_slip_delete($oldFile);
                 return admin_ok('ลบรายการแล้ว');
         }
     } catch (Throwable $e) {
@@ -117,6 +237,7 @@ try {
 }
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (($_POST['action'] ?? '') === 'verify_slip') { admin_verify_ajax($conn, $_POST); }
     $_SESSION['flash_budget'] = admin_post($conn, $_POST, $admin);
     header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
     exit;
@@ -132,7 +253,7 @@ $cats       = [];
 $totals     = ['income' => 0, 'expense' => 0, 'remaining' => 0];
 $load_error = false;
 try {
-    $entries = budget_fetch($conn, 500);
+    $entries = budget_fetch($conn, 500, '../budget_slip.php?id=');
     $cats    = budget_categories($conn);
     $totals  = budget_totals($entries);
 } catch (Throwable $e) {
@@ -141,7 +262,7 @@ try {
 }
 
 // ฟอร์ม: โหมดแก้ไข (?edit=ID) หรือค่าเดิมหลังกรอกผิด หรือค่าเริ่มต้น
-$form = ['id' => 0, 'type' => 'expense', 'date' => date('Y-m-d'), 'category' => '', 'title' => '', 'amount' => '', 'ref' => '', 'note' => ''];
+$form = ['id' => 0, 'type' => 'expense', 'date' => date('Y-m-d'), 'category' => '', 'title' => '', 'amount' => '', 'ref' => '', 'note' => '', 'slip' => null];
 $editing = false;
 $edit_id = (int)($_GET['edit'] ?? 0);
 if ($edit_id > 0) {
@@ -150,7 +271,7 @@ if ($edit_id > 0) {
             $form = [
                 'id' => $e['id'], 'type' => $e['type'], 'date' => $e['date'], 'category' => $e['category'],
                 'title' => $e['title'], 'amount' => rtrim(rtrim(number_format($e['amount'], 2, '.', ''), '0'), '.'),
-                'ref' => $e['ref'], 'note' => $e['note'],
+                'ref' => $e['ref'], 'note' => $e['note'], 'slip' => $e['slip'],
             ];
             $editing = true;
             break;
@@ -167,8 +288,12 @@ if ($old) {
         'amount' => (string)($old['amount'] ?? ''),
         'ref' => (string)($old['doc_ref'] ?? ''),
         'note' => (string)($old['note'] ?? ''),
+        'slip' => null,
     ];
     $editing = $form['id'] > 0;
+    if ($editing) {   // กลับมาแก้ไขหลังกรอกผิด: ดึงสลิปเดิมของรายการมาแสดง
+        foreach ($entries as $e) { if ($e['id'] === $form['id']) { $form['slip'] = $e['slip']; break; } }
+    }
 }
 header('Cache-Control: no-cache, no-store, must-revalidate');
 ?>
@@ -248,6 +373,30 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
     .item .acts{display:flex;gap:8px;margin-top:10px}
     .item .acts form{display:inline}
     .none{padding:22px 10px;text-align:center;font-size:.85rem;color:var(--mute)}
+
+    /* สลิป */
+    .slipbox{margin-bottom:14px;padding:14px;border:2px dashed #cfc7ea;border-radius:16px;background:#faf8ff}
+    .slipbox .pick{display:flex;align-items:center;gap:12px}
+    .slipbox .pick .ic{flex:none;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#efeaf9;color:var(--primary);font-size:1.1rem}
+    .slipbox .pick .tx{flex:1;min-width:0;font-size:.82rem;line-height:1.4;color:var(--mute)}
+    .slipbox .pick .tx b{display:block;font-size:.9rem;color:var(--ink);font-weight:600}
+    .slipbox input[type=file]{display:none}
+    .slipst{display:none;margin-top:12px;padding:11px 12px;border-radius:12px;font-size:.82rem;line-height:1.5}
+    .slipst.show{display:block}
+    .slipst.load{background:#eef2ff;color:#3730a3}
+    .slipst.good{background:#dcfce7;color:#166534}
+    .slipst.warn{background:#fef3c7;color:#92400e}
+    .slipst.err{background:#fee2e2;color:#991b1b}
+    .slipst .kv{display:flex;justify-content:space-between;gap:10px;margin-top:4px;font-size:.78rem}
+    .slipst .kv span{opacity:.8}
+    .slipst .kv b{text-align:right;font-weight:600;word-break:break-word}
+    .slipst .lnk{margin-top:8px;padding:0;border:0;background:none;font-family:inherit;font-size:.76rem;color:inherit;text-decoration:underline;cursor:pointer}
+    .slipimg{display:none;margin-top:12px}
+    .slipimg.show{display:block}
+    .slipimg img{display:block;max-width:100%;max-height:260px;margin:0 auto;border-radius:12px;border:1px solid var(--line)}
+    .tag.ver{background:#dcfce7;color:#166534}
+    .tag.att{background:#fef3c7;color:#92400e}
+    .meta a{color:var(--primary);text-decoration:none;font-weight:500}
     [hidden]{display:none!important}
     @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style>
@@ -282,7 +431,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 
   <!-- ฟอร์มบันทึก / แก้ไข -->
   <div class="label" id="formTop"><?= $editing ? 'แก้ไขรายการ' : 'เพิ่มรายการ' ?></div>
-  <form class="card" method="post" action="" autocomplete="off">
+  <form class="card" id="entryForm" method="post" action="" enctype="multipart/form-data" autocomplete="off">
     <input type="hidden" name="csrf_token" value="<?= h($csrf) ?>">
     <input type="hidden" name="action" value="save">
     <input type="hidden" name="id" value="<?= (int)$form['id'] ?>">
@@ -292,6 +441,25 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       <div class="seg">
         <label><input type="radio" name="entry_type" value="expense" <?= $form['type'] === 'expense' ? 'checked' : '' ?>><i class="fas fa-receipt"></i> เบิกจ่าย</label>
         <label><input type="radio" name="entry_type" value="income" <?= $form['type'] === 'income' ? 'checked' : '' ?>><i class="fas fa-arrow-down"></i> ได้รับงบ</label>
+      </div>
+    </div>
+
+    <div class="slipbox">
+      <input type="hidden" name="slip_qr" id="slipQr" value="">
+      <label class="pick" for="slipFile" style="cursor:pointer">
+        <span class="ic"><i class="fas fa-file-invoice-dollar"></i></span>
+        <span class="tx"><b>แนบสลิปโอนเงิน</b>เลือกรูปสลิป K PLUS / ธนาคารอื่น ระบบอ่าน QR แล้วตรวจกับ KBank และกรอกยอด วันที่ ให้อัตโนมัติ</span>
+        <span class="btn btn-gray btn-sm"><i class="fas fa-image"></i> เลือกรูป</span>
+      </label>
+      <input type="file" id="slipFile" name="slip" accept="image/jpeg,image/png,image/webp">
+      <div class="slipst" id="slipSt" role="status" aria-live="polite"></div>
+      <div class="slipimg<?= (!empty($form['slip']['img'])) ? ' show' : '' ?>" id="slipImgBox">
+        <?php if (!empty($form['slip']['img'])): ?>
+          <a href="<?= h($form['slip']['img']) ?>" target="_blank" rel="noopener"><img id="slipImg" src="<?= h($form['slip']['img']) ?>" alt="สลิปที่แนบไว้"></a>
+          <div class="hint" style="text-align:center">สลิปที่แนบไว้เดิม<?= !empty($form['slip']['verified']) ? ' (ตรวจกับ KBank แล้ว)' : '' ?> — เลือกรูปใหม่เพื่อแทนที่</div>
+        <?php else: ?>
+          <img id="slipImg" src="" alt="ตัวอย่างสลิป">
+        <?php endif; ?>
       </div>
     </div>
 
@@ -356,6 +524,10 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
             <span class="tag<?= $in ? ' in' : '' ?>"><?= $in ? 'ได้รับงบ' : 'เบิกจ่าย' ?></span>
             <?php if ($e['category'] !== ''): ?><span class="tag"><?= h($e['category']) ?></span><?php endif; ?>
             <?php if ($e['ref'] !== ''): ?><span>เลขที่ <?= h($e['ref']) ?></span><?php endif; ?>
+            <?php if (!empty($e['slip'])): ?>
+              <span class="tag <?= !empty($e['slip']['verified']) ? 'ver' : 'att' ?>"><i class="fas <?= !empty($e['slip']['verified']) ? 'fa-circle-check' : 'fa-paperclip' ?>"></i> <?= !empty($e['slip']['verified']) ? 'สลิปตรวจแล้ว' : 'แนบสลิป' ?></span>
+              <?php if (!empty($e['slip']['img'])): ?><a href="<?= h($e['slip']['img']) ?>" target="_blank" rel="noopener">ดูสลิป</a><?php endif; ?>
+            <?php endif; ?>
           </div>
           <div class="acts">
             <a class="btn btn-gray btn-sm" href="?edit=<?= (int)$e['id'] ?>#formTop"><i class="fas fa-pen"></i> แก้ไข</a>
@@ -375,8 +547,143 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 
 </div>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js"></script>
 <script>
 (function () {
+  var CSRF = <?= json_encode($csrf) ?>;
+  var EDIT_ID = <?= (int)$form['id'] ?>;
+  var file = document.getElementById('slipFile');
+  var qrIn = document.getElementById('slipQr');
+  var st = document.getElementById('slipSt');
+  var box = document.getElementById('slipImgBox');
+  var form = document.getElementById('entryForm');
+  var seq = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function money(n) { return Number(n).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function show(kind, html) { st.className = 'slipst show ' + kind; st.innerHTML = html; }
+  function esc(t) { var d = document.createElement('div'); d.textContent = t == null ? '' : String(t); return d.innerHTML; }
+  function kv(a, b) { return b ? '<div class="kv"><span>' + esc(a) + '</span><b>' + esc(b) + '</b></div>' : ''; }
+
+  function loadImage(f) {
+    return new Promise(function (ok, no) {
+      var url = URL.createObjectURL(f), im = new Image();
+      im.onload = function () { ok({ img: im, url: url }); };
+      im.onerror = function () { URL.revokeObjectURL(url); no(new Error('load')); };
+      im.src = url;
+    });
+  }
+
+  /* อ่าน QR: ลองหลายขนาด เพราะ QR สลิปมักเล็ก */
+  function decode(im) {
+    var W = im.naturalWidth, H = im.naturalHeight, scales = [1, 0.7, 0.5, 0.35];
+    for (var i = 0; i < scales.length; i++) {
+      var w = Math.round(W * scales[i]), h = Math.round(H * scales[i]);
+      var m = Math.max(w, h);
+      if (m > 2400) { w = Math.round(w * 2400 / m); h = Math.round(h * 2400 / m); }
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, w, h);
+      var d = x.getImageData(0, 0, w, h);
+      var r = window.jsQR && jsQR(d.data, w, h, { inversionAttempts: 'attemptBoth' });
+      if (r && r.data) return r.data;
+    }
+    return '';
+  }
+
+  /* ย่อรูปใหญ่ก่อนอัปโหลด (ฟรีโฮสต์มักจำกัดขนาดไฟล์) */
+  function shrink(im, f) {
+    if (f.size <= 1500000) return Promise.resolve();
+    return new Promise(function (ok) {
+      var k = Math.min(1, 1800 / Math.max(im.naturalWidth, im.naturalHeight));
+      var c = document.createElement('canvas');
+      c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      c.toBlob(function (b) {
+        try {
+          if (b) { var dt = new DataTransfer(); dt.items.add(new File([b], 'slip.jpg', { type: 'image/jpeg' })); file.files = dt.files; }
+        } catch (e) { /* เบราว์เซอร์ไม่รองรับ ใช้ไฟล์เดิม */ }
+        ok();
+      }, 'image/jpeg', 0.88);
+    });
+  }
+
+  function fill(info) {
+    var amt = $('f_amount'), dt = $('f_date'), ti = $('f_title'), rf = $('f_ref'), nt = $('f_note');
+    if (info.amount > 0) amt.value = String(info.amount);
+    if (info.date) dt.value = info.date;
+    if (!ti.value.trim() && info.receiver_name) ti.value = 'โอนให้ ' + info.receiver_name;
+    if (!rf.value.trim() && info.trans_ref) rf.value = info.trans_ref;
+    if (!nt.value.trim() && info.sender_name) nt.value = 'ผู้โอน: ' + info.sender_name + (info.time ? ' เวลา ' + info.time + ' น.' : '');
+  }
+
+  function verify(payload, mine) {
+    show('load', '<i class="fas fa-spinner fa-spin"></i> กำลังตรวจสลิปกับ KBank…');
+    var fd = new FormData();
+    fd.append('csrf_token', CSRF); fd.append('action', 'verify_slip');
+    fd.append('slip_qr', payload); fd.append('id', String(EDIT_ID));
+    fetch(location.pathname, { method: 'POST', body: fd, credentials: 'same-origin' })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (mine !== seq) return;
+        if (j.ok && j.info) {
+          var i = j.info;
+          fill(i);
+          show('good',
+            '<b><i class="fas fa-circle-check"></i> สลิปถูกต้อง ธนาคารยืนยันแล้ว</b>' +
+            kv('จำนวนเงิน', '฿' + money(i.amount)) +
+            kv('ผู้โอน', i.sender_name + (i.bank_from_name ? ' (' + i.bank_from_name + ')' : '')) +
+            kv('ผู้รับ', i.receiver_name + (i.bank_to_name ? ' (' + i.bank_to_name + ')' : '')) +
+            kv('วันเวลา', (i.date || '') + (i.time ? ' ' + i.time + ' น.' : '')) +
+            kv('เลขอ้างอิง', i.trans_ref) +
+            '<div class="hint" style="color:inherit;opacity:.8">เติมยอด วันที่ และรายการให้แล้ว ตรวจแก้ได้ก่อนกดบันทึก — ยอดต้องตรงกับสลิป</div>');
+        } else {
+          qrIn.value = '';
+          show('err', '<b><i class="fas fa-circle-exclamation"></i> ตรวจสลิปไม่ผ่าน</b><br>' + esc(j.message || 'เกิดข้อผิดพลาด') +
+            '<br><button type="button" class="lnk" id="slipRetry">ลองตรวจอีกครั้ง</button> · <button type="button" class="lnk" id="slipKeep">แนบรูปอย่างเดียว (ไม่ตรวจ)</button>');
+          $('slipRetry').onclick = function () { qrIn.value = payload; verify(payload, ++seq); };
+          $('slipKeep').onclick = function () { show('warn', 'แนบรูปสลิปอย่างเดียว — จะไม่มีเครื่องหมายตรวจสอบกับธนาคาร และต้องกรอกยอดเอง'); };
+        }
+      })
+      .catch(function () {
+        if (mine !== seq) return;
+        qrIn.value = '';
+        show('err', 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ลองใหม่อีกครั้ง');
+      });
+  }
+
+  file.addEventListener('change', function () {
+    var f = file.files && file.files[0];
+    var mine = ++seq;
+    qrIn.value = '';
+    if (!f) { st.className = 'slipst'; return; }
+    show('load', '<i class="fas fa-spinner fa-spin"></i> กำลังอ่าน QR บนสลิป…');
+    loadImage(f).then(function (o) {
+      if (mine !== seq) return;
+      box.classList.add('show');
+      box.innerHTML = '<img id="slipImg" alt="ตัวอย่างสลิป">';   // แทนรูปเดิม (ถ้ามี) ด้วยตัวอย่างรูปใหม่
+      $('slipImg').src = o.url;
+      var payload = '';
+      try { payload = decode(o.img); } catch (e) { payload = ''; }
+      return shrink(o.img, f).then(function () {
+        if (mine !== seq) return;
+        if (!payload) {
+          show('warn', '<b>ไม่พบ QR บนสลิป</b><br>ถ้าเป็นสลิปจริง ลองใช้ภาพต้นฉบับที่เห็น QR ชัดเจน — หรือบันทึกต่อได้โดยแนบรูปอย่างเดียว (ไม่ตรวจกับธนาคาร และต้องกรอกยอดเอง)');
+          return;
+        }
+        qrIn.value = payload;
+        verify(payload, mine);
+      });
+    }).catch(function () {
+      if (mine === seq) show('err', 'เปิดรูปนี้ไม่ได้ กรุณาเลือกไฟล์ JPG, PNG หรือ WEBP');
+    });
+  });
+
+  form.addEventListener('submit', function () {
+    var b = form.querySelector('button[type=submit]');
+    if (b) { b.disabled = true; b.style.opacity = '.7'; }
+  });
+
+  /* ค้นหารายการ */
   var q = document.getElementById('q');
   var items = document.querySelectorAll('#items .item');
   var none = document.getElementById('noItems');
@@ -392,5 +699,6 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
   });
 })();
 </script>
+
 </body>
 </html>
