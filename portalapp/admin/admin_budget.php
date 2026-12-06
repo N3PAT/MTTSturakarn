@@ -472,7 +472,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       <div class="slipst" id="slipSt" role="status" aria-live="polite"></div>
       <div class="slipimg<?= (!empty($form['slip']['img'])) ? ' show' : '' ?>" id="slipImgBox">
         <?php if (!empty($form['slip']['img'])): ?>
-          <a href="<?= h($form['slip']['img']) ?>" target="_blank" rel="noopener"><img id="slipImg" src="<?= h($form['slip']['img']) ?>" alt="สลิปที่แนบไว้"></a>
+          <a href="<?= h($form['slip']['img']) ?>"><img id="slipImg" src="<?= h($form['slip']['img']) ?>&raw=1" alt="สลิปที่แนบไว้"></a>
           <div class="hint" style="text-align:center">สลิปที่แนบไว้เดิม<?= !empty($form['slip']['verified']) ? ' (ตรวจกับธนาคารแล้ว)' : '' ?> — เลือกรูปใหม่เพื่อแทนที่</div>
         <?php else: ?>
           <img id="slipImg" src="" alt="ตัวอย่างสลิป">
@@ -543,7 +543,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
             <?php if ($e['ref'] !== ''): ?><span>เลขที่ <?= h($e['ref']) ?></span><?php endif; ?>
             <?php if (!empty($e['slip'])): ?>
               <span class="tag <?= !empty($e['slip']['verified']) ? 'ver' : 'att' ?>"><i class="fas <?= !empty($e['slip']['verified']) ? 'fa-circle-check' : 'fa-paperclip' ?>"></i> <?= !empty($e['slip']['verified']) ? 'สลิปตรวจแล้ว' : 'แนบสลิป' ?></span>
-              <?php if (!empty($e['slip']['img'])): ?><a href="<?= h($e['slip']['img']) ?>" target="_blank" rel="noopener">ดูสลิป</a><?php endif; ?>
+              <?php if (!empty($e['slip']['img'])): ?><a href="<?= h($e['slip']['img']) ?>">ดูสลิป</a><?php endif; ?>
             <?php endif; ?>
           </div>
           <div class="acts">
