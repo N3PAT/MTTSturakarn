@@ -42,6 +42,8 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>งบประมาณรุ่น - MTTS</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192x192.png">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet"/>
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
 
@@ -513,8 +515,8 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       if (kb) sc.appendChild(kb);
 
       if (s.img) {
-        var a = el('a', 'slip-img'); a.href = s.img; a.target = '_blank'; a.rel = 'noopener';
-        var im = el('img'); im.src = s.img; im.alt = 'รูปสลิปโอนเงิน'; im.loading = 'lazy';
+        var a = el('a', 'slip-img'); a.href = s.img;   // เปิดหน้าดูสลิปในแอปเดิม (ไม่เปิดแท็บใหม่ จึงไม่หลุดจาก PWA)
+        var im = el('img'); im.src = s.img + '&raw=1'; im.alt = 'รูปสลิปโอนเงิน'; im.loading = 'lazy';
         a.appendChild(im);
         sc.appendChild(a);
         sc.appendChild(el('div', 'slip-cap', 'แตะที่รูปเพื่อดูภาพเต็ม'));
@@ -671,6 +673,11 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 
   render();
 })();
+</script>
+<script>
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js').catch(function () {}); });
+}
 </script>
 </body>
 </html>
