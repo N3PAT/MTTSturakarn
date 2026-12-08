@@ -594,14 +594,14 @@ dialog p{margin:0 0 10px;font-size:.88rem;color:var(--mute);line-height:1.5}
 
     <div class="group">
       <div class="field">
-        <label for="student_code"><svg class="ic"><use href="#i-card"/></svg>รหัสประจำตัว (นชท.) <small style="font-weight:400">(ดึงอัตโนมัติจากบัญชีที่เข้าสู่ระบบ)</small></label>
+        <label for="student_code"><svg class="ic"><use href="#i-card"/></svg>รหัสประจำตัว<small style="font-weight:400"></small></label>
         <input class="input" type="text" id="student_code" name="student_code" value="<?php echo htmlspecialchars($my_code); ?>" readonly required autocomplete="off">
         <div id="lookup" class="lookup" aria-live="polite" hidden></div>
       </div>
 
       <!-- ช่องตอนเรียน ดึงข้อมูลอัตโนมัติจากระบบแบบ Readonly -->
       <div class="field">
-        <label for="section"><svg class="ic"><use href="#i-layers"/></svg>ตอนเรียน (ดึงอัตโนมัติจากระบบ)</label>
+        <label for="section"><svg class="ic"><use href="#i-layers"/></svg>ช่าง</label>
         <input class="input" type="text" id="section" name="section" readonly placeholder="กำลังดึงข้อมูล...">
       </div>
     </div>
