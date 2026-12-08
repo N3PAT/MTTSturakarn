@@ -151,13 +151,15 @@ function get_student_info(mysqli $conn, string $code, string $target_date): ?arr
     ];
 }
 
-// เส้นตายการแก้ไข = 12:00 น. วันพุธของสัปดาห์ของวันที่กำหนด (วันพุธล่าสุดก่อนวันที่กำหนด)
+// เส้นตายการแก้ไข: รอบวันศุกร์ = 12:00 น. วันพุธ / รอบวันอื่น (เช่นวันพุธ) = 12:00 น. ของวันก่อนหน้า
 function vote_edit_deadline(string $target_date): DateTime
 {
-    $d    = new DateTime($target_date . ' 12:00:00', new DateTimeZone('Asia/Bangkok'));
-    $back = ((int)$d->format('N') - 3 + 7) % 7;   // วันศุกร์ -> ถอยหลัง 2 วัน = วันพุธ
-    if ($back === 0) { $back = 7; }
-    $d->modify("-$back days");
+    $d = new DateTime($target_date . ' 12:00:00', new DateTimeZone('Asia/Bangkok'));
+    if ((int)$d->format('N') === 5) {
+        $d->modify('-2 days');   // วันศุกร์ -> เส้นตายคือ 12:00 น. วันพุธ (เหมือนเดิม)
+    } else {
+        $d->modify('-1 day');    // วันอื่น (เช่นวันพุธ) -> เส้นตายคือ 12:00 น. ของวันก่อนหน้า
+    }
     return $d;
 }
 
