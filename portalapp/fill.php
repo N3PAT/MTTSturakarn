@@ -859,7 +859,7 @@ dialog p{margin:0 0 10px;font-size:.88rem;color:var(--mute);line-height:1.5}
       warn: EDIT.enabled
         ? 'ข้อควรระวัง : แก้ไขข้อมูลได้ไม่เกิน ' + EDIT.max + ' ครั้ง และต้องแก้ไขก่อน ' + EDIT.deadline + ' คิดดีๆ ถ้าไม่อยากใส่ชุดจับหมู'
         : 'ข้อควรระวัง : ไม่สามารถแก้ไขข้อมูลภายหลังได้ คิดดีๆ ถ้าไม่อยากใส่ชุดจับหมู',
-      confirm: 'ยืนยันการส่งข้อมูล', cancel: 'ยกเลิก', countdown: 10
+      confirm: 'ยืนยันการส่งข้อมูล', cancel: 'ยกเลิก', countdown: 5
     });
     if (!ok) return;
 
