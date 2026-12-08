@@ -12,6 +12,40 @@ if (empty($_SESSION['admin_id'])) {
 $admin_name = $_SESSION['admin_id'] ?? '';
 
 // ==========================================
+// เตรียมคอลัมน์ช่วงวันที่กัก (สร้างให้ถ้ายังไม่มี)
+// ==========================================
+try {
+    $c1 = $conn->query("SHOW COLUMNS FROM restrictions LIKE 'restrict_date'");
+    if ($c1 && $c1->num_rows === 0) {
+        $conn->query("ALTER TABLE restrictions ADD COLUMN restrict_date DATE NULL DEFAULT NULL AFTER weeks_count");
+    }
+    $c2 = $conn->query("SHOW COLUMNS FROM restrictions LIKE 'restrict_end_date'");
+    if ($c2 && $c2->num_rows === 0) {
+        $conn->query("ALTER TABLE restrictions ADD COLUMN restrict_end_date DATE NULL DEFAULT NULL AFTER restrict_date");
+    }
+} catch (Throwable $e) { error_log('restrict columns: ' . $e->getMessage()); }
+$chk_range = $conn->query("SHOW COLUMNS FROM restrictions LIKE 'restrict_end_date'");
+$restrict_has_range = ($chk_range && $chk_range->num_rows > 0);
+
+// ลบรายการกักที่เกี่ยวกับวันที่เลือกเท่านั้น (ไม่ลบวันอื่นของคนเดียวกัน)
+function delete_restrictions_for_date(mysqli $conn, string $code, string $date, bool $has_range): void
+{
+    if ($has_range) {
+        // รายการเก่า (ไม่มีช่วงวันที่) ลบตามเดิม / รายการใหม่ลบเฉพาะที่กักวันเดียวตรงกับวันนี้
+        $stmt = $conn->prepare("DELETE FROM restrictions
+            WHERE student_code = ? AND restrict_type = 'restrict'
+              AND ((restrict_date IS NULL OR restrict_end_date IS NULL)
+                   OR (restrict_date = ? AND restrict_end_date = ?))");
+        $stmt->bind_param("sss", $code, $date, $date);
+    } else {
+        $stmt = $conn->prepare("DELETE FROM restrictions WHERE student_code = ? AND restrict_type = 'restrict'");
+        $stmt->bind_param("s", $code);
+    }
+    $stmt->execute();
+    $stmt->close();
+}
+
+// ==========================================
 // 0. จัดการ การแก้ไขสถานะ (Admin Override)
 // ==========================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['action'] === 'edit_status') {
@@ -27,11 +61,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
         $stmt_del->execute();
         $stmt_del->close();
 
-        // ลบรายชื่อออกจาก restrictions ด้วยเมื่อกดยกเลิก
-        $stmt_del_rest = $conn->prepare("DELETE FROM restrictions WHERE student_code = ?");
-        $stmt_del_rest->bind_param("s", $target_stu);
-        $stmt_del_rest->execute();
-        $stmt_del_rest->close();
+        // ลบรายชื่อออกจาก restrictions เฉพาะของวันที่เลือก
+        delete_restrictions_for_date($conn, $target_stu, $target_d, $restrict_has_range);
     } else {
         // เช็คว่ามีข้อมูลเดิมไหม ถ้ามีให้อัปเดต ถ้าไม่มีให้เพิ่มใหม่ ในตาราง admin_overrides
         $stmt_chk = $conn->prepare("SELECT id FROM admin_overrides WHERE student_code = ? AND target_date = ?");
@@ -54,22 +85,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action']) && $_POST['
 
         // จัดการข้อมูลลงตาราง restrictions
         if ($new_status === 'restrict') {
-            $stmt_chk_rest = $conn->prepare("SELECT id FROM restrictions WHERE student_code = ? AND restrict_type = 'restrict' AND DATE(created_at) = CURRENT_DATE");
-            $stmt_chk_rest->bind_param("s", $target_stu);
+            // เช็คว่ามีรายการกักที่ครอบคลุมวันที่เลือกอยู่แล้วหรือยัง
+            if ($restrict_has_range) {
+                $stmt_chk_rest = $conn->prepare("SELECT id FROM restrictions
+                    WHERE student_code = ? AND restrict_type = 'restrict'
+                      AND ((restrict_date IS NOT NULL AND restrict_end_date IS NOT NULL AND ? BETWEEN restrict_date AND restrict_end_date)
+                        OR ((restrict_date IS NULL OR restrict_end_date IS NULL)
+                            AND ? >= DATE(created_at) AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK)))
+                    LIMIT 1");
+                $stmt_chk_rest->bind_param("ssss", $target_stu, $target_d, $target_d, $target_d);
+            } else {
+                $stmt_chk_rest = $conn->prepare("SELECT id FROM restrictions
+                    WHERE student_code = ? AND restrict_type = 'restrict'
+                      AND ? >= DATE(created_at) AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK)
+                    LIMIT 1");
+                $stmt_chk_rest->bind_param("sss", $target_stu, $target_d, $target_d);
+            }
             $stmt_chk_rest->execute();
-            
-            if ($stmt_chk_rest->get_result()->num_rows == 0) {
-                $stmt_ins_rest = $conn->prepare("INSERT INTO restrictions (student_code, weeks_count, restrict_type) VALUES (?, 1, 'restrict')");
-                $stmt_ins_rest->bind_param("s", $target_stu);
+            $has_cover = $stmt_chk_rest->get_result()->num_rows > 0;
+            $stmt_chk_rest->close();
+
+            if (!$has_cover) {
+                if ($restrict_has_range) {
+                    // กัก 1 วัน ตามวันที่กำลังดูอยู่ (พุธ/ศุกร์)
+                    $stmt_ins_rest = $conn->prepare("INSERT INTO restrictions (student_code, weeks_count, restrict_type, restrict_date, restrict_end_date) VALUES (?, 1, 'restrict', ?, ?)");
+                    $stmt_ins_rest->bind_param("sss", $target_stu, $target_d, $target_d);
+                } else {
+                    $stmt_ins_rest = $conn->prepare("INSERT INTO restrictions (student_code, weeks_count, restrict_type) VALUES (?, 1, 'restrict')");
+                    $stmt_ins_rest->bind_param("s", $target_stu);
+                }
                 $stmt_ins_rest->execute();
                 $stmt_ins_rest->close();
             }
-            $stmt_chk_rest->close();
         } else {
-            $stmt_del_rest = $conn->prepare("DELETE FROM restrictions WHERE student_code = ? AND restrict_type = 'restrict'");
-            $stmt_del_rest->bind_param("s", $target_stu);
-            $stmt_del_rest->execute();
-            $stmt_del_rest->close();
+            delete_restrictions_for_date($conn, $target_stu, $target_d, $restrict_has_range);
         }
     }
     
@@ -163,15 +212,31 @@ try {
 
     $duty_codes = getDutyCodesForDate($all_students, $start_date, $target_date, $skip_resigned_from, 16);
 
-    // 2.3 ดึงรหัสนักเรียนที่ถูกกักบริเวณในวันที่เลือก
-    $stmt_rest = $conn->prepare("
-        SELECT DISTINCT student_code 
-        FROM restrictions 
-        WHERE (restrict_type = 'restrict' OR restrict_type IS NULL OR restrict_type = '')
-          AND ? >= DATE(created_at) 
-          AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK)
-    ");
-    $stmt_rest->bind_param("ss", $target_date, $target_date);
+    // 2.3 ดึงรหัสนักเรียนที่ถูกกักบริเวณในวันที่เลือก (ใช้ช่วงวันที่ ถ้ารายการนั้นมี)
+    if ($restrict_has_range) {
+        $stmt_rest = $conn->prepare("
+            SELECT DISTINCT student_code
+            FROM restrictions
+            WHERE (restrict_type = 'restrict' OR restrict_type IS NULL OR restrict_type = '')
+              AND (
+                    (restrict_date IS NOT NULL AND restrict_end_date IS NOT NULL
+                      AND ? BETWEEN restrict_date AND restrict_end_date)
+                 OR ((restrict_date IS NULL OR restrict_end_date IS NULL)
+                      AND ? >= DATE(created_at)
+                      AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK))
+              )
+        ");
+        $stmt_rest->bind_param("sss", $target_date, $target_date, $target_date);
+    } else {
+        $stmt_rest = $conn->prepare("
+            SELECT DISTINCT student_code
+            FROM restrictions
+            WHERE (restrict_type = 'restrict' OR restrict_type IS NULL OR restrict_type = '')
+              AND ? >= DATE(created_at)
+              AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK)
+        ");
+        $stmt_rest->bind_param("ss", $target_date, $target_date);
+    }
     $stmt_rest->execute();
     $res_rest = $stmt_rest->get_result();
     while ($r_row = $res_rest->fetch_assoc()) {
@@ -483,7 +548,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
             <?php foreach ($date_list as $d): ?>
               <?php $is_selected = ($d === $target_date) ? 'selected' : ''; ?>
               <option value="<?= $d ?>" <?= $is_selected ?>>
-                ประจำวันศุกร์ที่ <?= date('d/m/Y', strtotime($d)) ?>
+                ประจำ<?= thai_day_name($d) ?>ที่ <?= date('d/m/Y', strtotime($d)) ?>
               </option>
             <?php endforeach; ?>
           </select>
