@@ -64,15 +64,38 @@ function get_student_info(mysqli $conn, string $code, string $target_date): ?arr
     $stmt->close();
     if (!$row) { return null; }
 
-    $stmt = $conn->prepare(
-        "SELECT 1 FROM restrictions
-          WHERE student_code = ?
-            AND (restrict_type = 'restrict' OR restrict_type IS NULL OR restrict_type = '')
-            AND ? >= DATE(created_at)
-            AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK)
-          LIMIT 1"
-    );
-    $stmt->bind_param('sss', $code, $target_date, $target_date);
+    // ถ้ามีคอลัมน์ช่วงวันที่กัก (restrict_date / restrict_end_date) ให้ใช้ช่วงวันที่นั้น
+    // รายการเก่าที่ยังไม่มีช่วงวันที่ จะใช้ตรรกะเดิม (created_at + จำนวนสัปดาห์)
+    $has_range = false;
+    $colchk = $conn->query("SHOW COLUMNS FROM restrictions LIKE 'restrict_end_date'");
+    if ($colchk && $colchk->num_rows > 0) { $has_range = true; }
+
+    if ($has_range) {
+        $stmt = $conn->prepare(
+            "SELECT 1 FROM restrictions
+              WHERE student_code = ?
+                AND (restrict_type = 'restrict' OR restrict_type IS NULL OR restrict_type = '')
+                AND (
+                      (restrict_date IS NOT NULL AND restrict_end_date IS NOT NULL
+                        AND ? BETWEEN restrict_date AND restrict_end_date)
+                   OR ((restrict_date IS NULL OR restrict_end_date IS NULL)
+                        AND ? >= DATE(created_at)
+                        AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK))
+                )
+              LIMIT 1"
+        );
+        $stmt->bind_param('ssss', $code, $target_date, $target_date, $target_date);
+    } else {
+        $stmt = $conn->prepare(
+            "SELECT 1 FROM restrictions
+              WHERE student_code = ?
+                AND (restrict_type = 'restrict' OR restrict_type IS NULL OR restrict_type = '')
+                AND ? >= DATE(created_at)
+                AND ? <= DATE_ADD(DATE(created_at), INTERVAL weeks_count WEEK)
+              LIMIT 1"
+        );
+        $stmt->bind_param('sss', $code, $target_date, $target_date);
+    }
     $stmt->execute();
     $restricted = $stmt->get_result()->num_rows > 0;
     $stmt->close();
