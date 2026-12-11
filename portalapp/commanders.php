@@ -11,10 +11,15 @@
  */
 
 /* ========== 1. Bootstrap ========== */
+@session_cache_limiter(''); // กัน PHP ใส่ no-store/Expires/Pragma ทับ Cache-Control
 session_start();
 ini_set('display_errors', 0);
 error_reporting(E_ALL);
-header("Cache-Control: no-cache, no-store, must-revalidate");
+// หน้านี้เนื้อหาแทบไม่เปลี่ยน: เก็บใน cache เบราว์เซอร์ได้ แต่ถามเซิร์ฟเวอร์ก่อนใช้ (ไม่เปลี่ยน = 304 ไม่ส่ง HTML ซ้ำ)
+header('Cache-Control: private, no-cache, must-revalidate');
+header('Vary: Cookie');
+header_remove('Pragma');
+header_remove('Expires');
 
 const REQUIRE_LOGIN = true; // ตั้งเป็น false ถ้าต้องการเปิดดูโดยไม่ต้องล็อกอิน
 if (REQUIRE_LOGIN && empty($_SESSION['student_code'])) {
@@ -84,13 +89,27 @@ function rank_html(string $rank): string
     return '<span class="r-full">' . e(rank_full($rank)) . '</span><span class="r-abbr">' . e($rank) . '</span>';
 }
 
+/** อ่านโฟลเดอร์รูปครั้งเดียว แล้วจับคู่ชื่อ -> ไฟล์ (เดิมเรียก is_file ซ้ำหลายสิบครั้งต่อคน)
+ *  ถ้ามีหลายนามสกุล เลือกไฟล์เล็กก่อน: jpg > jpeg > webp > png */
+function photo_index(): array
+{
+    static $idx = null;
+    if ($idx !== null) return $idx;
+    $idx = [];
+    $rank = ['jpg' => 0, 'jpeg' => 1, 'webp' => 2, 'png' => 3];
+    foreach (@scandir(__DIR__ . '/' . PHOTO_DIR) ?: [] as $f) {
+        $ext = strtolower(pathinfo($f, PATHINFO_EXTENSION));
+        if (!isset($rank[$ext])) continue;
+        $name = pathinfo($f, PATHINFO_FILENAME);
+        if (!isset($idx[$name]) || $rank[$ext] < $idx[$name][0]) $idx[$name] = [$rank[$ext], $f];
+    }
+    return array_map(fn($v) => $v[1], $idx);
+}
+
 /** หารูปจาก "ชื่อ นามสกุล.jpg|png|webp" ใน PHOTO_DIR (คืนชื่อไฟล์ หรือ '' ถ้าไม่มี) */
 function find_photo(string $name): string
 {
-    foreach (['jpg', 'jpeg', 'png', 'webp', 'JPG', 'JPEG', 'PNG'] as $ext) {
-        if (is_file(__DIR__ . '/' . PHOTO_DIR . $name . '.' . $ext)) return $name . '.' . $ext;
-    }
-    return '';
+    return photo_index()[$name] ?? '';
 }
 
 function p(string $rank, string $name, string $role, string $photo = ''): array
@@ -101,13 +120,16 @@ function p(string $rank, string $name, string $role, string $photo = ''): array
 
 function photo_url(array $x): string
 {
-    return $x['photo'] !== '' ? PHOTO_DIR . rawurlencode($x['photo']) : DEFAULT_AVATAR_URL;
+    if ($x['photo'] === '') return DEFAULT_AVATAR_URL;
+    // ?v=เวลาแก้ไขไฟล์: รูปเดิม = URL เดิม เบราว์เซอร์ใช้ cache ได้ / เปลี่ยนรูป = โหลดใหม่ทันที
+    $mtime = @filemtime(__DIR__ . '/' . PHOTO_DIR . $x['photo']);
+    return PHOTO_DIR . rawurlencode($x['photo']) . ($mtime ? '?v=' . $mtime : '');
 }
 
 function avatar_html(array $x): string
 {
     $fb = $x['photo'] === '' ? ' data-fb="1"' : ''; // data-fb = เป็นรูปเริ่มต้นอยู่แล้ว
-    return '<img src="' . e(photo_url($x)) . '" alt="" loading="lazy"' . $fb . ' onerror="imgFallback(this)">';
+    return '<img src="' . e(photo_url($x)) . '" alt="" loading="lazy" decoding="async"' . $fb . ' onerror="imgFallback(this)">';
 }
 
 function person_attrs(array $x, string $group): string
@@ -201,6 +223,8 @@ $nav_items = [
     ['href' => 'main.php',       'icon' => 'fa-home',    'label' => 'หน้าหลัก',       'active' => false],
     ['href' => 'commanders.php', 'icon' => 'fa-sitemap', 'label' => 'ผู้บังคับบัญชา', 'active' => true],
 ];
+
+ob_start(); // เก็บ HTML ไว้ก่อนเพื่อคำนวณ ETag และตอบ 304 ท้ายไฟล์
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -211,6 +235,9 @@ $nav_items = [
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>แผนผังผู้บังคับบัญชา - MTTS</title>
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 
@@ -537,3 +564,17 @@ $nav_items = [
   </script>
 </body>
 </html>
+<?php
+/* ========== ส่งผลลัพธ์: ETag + 304 + บีบอัด ========== */
+$html = ob_get_clean();
+$etag = '"' . md5($html) . '"';
+header('ETag: ' . $etag);
+$inm = $_SERVER['HTTP_IF_NONE_MATCH'] ?? '';
+if ($inm !== '' && strpos($inm, trim($etag, '"')) !== false) {
+    http_response_code(304);
+    exit();
+}
+if (!headers_sent() && !ini_get('zlib.output_compression') && extension_loaded('zlib')) {
+    ob_start('ob_gzhandler');
+}
+echo $html;
