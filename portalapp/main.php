@@ -12,14 +12,18 @@
  */
 
 /* ========== 1. Bootstrap ========== */
+@session_cache_limiter(''); // กัน PHP ใส่ no-store/Expires/Pragma ทับ Cache-Control ที่เราตั้งเอง
 session_start();
 ini_set('display_errors', 0);
 ini_set('display_startup_errors', 0);
 error_reporting(E_ALL);
 
-header("Cache-Control: no-cache, no-store, must-revalidate");
-header("Pragma: no-cache");
-header("Expires: 0");
+// หน้านี้เป็นข้อมูลเฉพาะบุคคล: เก็บใน cache ของเบราว์เซอร์ได้ (private) แต่ต้องถามเซิร์ฟเวอร์ก่อนใช้ทุกครั้ง
+// ถ้าเนื้อหาไม่เปลี่ยนจะได้ 304 (ไม่ส่ง HTML ซ้ำ) — ดูตอนท้ายไฟล์
+header('Cache-Control: private, no-cache, must-revalidate');
+header('Vary: Cookie');
+header_remove('Pragma');
+header_remove('Expires');
 
 require_once 'db.php';
 require_once 'push_config.php';   // คีย์ VAPID ชุดเดียวกับที่เซิร์ฟเวอร์ใช้เซ็นตอนส่ง push
@@ -46,6 +50,7 @@ $is_maintenance = $force_maintenance || in_array($m_mode, ['on', '1', 'true', 'c
 // API เช็กสถานะแบบ real-time (AJAX)
 if (isset($_GET['check_status'])) {
     header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
     echo json_encode(['is_maintenance' => $is_maintenance]);
     exit();
 }
@@ -105,10 +110,23 @@ function db_one(mysqli $db, string $sql, string $types = '', array $params = [])
     return db_all($db, $sql, $types, $params)[0] ?? null;
 }
 
+/**
+ * ต่อ ?v=<เวลาแก้ไขไฟล์> ท้ายไฟล์ในเครื่อง
+ * ไฟล์ไม่เปลี่ยน -> URL เดิม -> เบราว์เซอร์ใช้ cache ได้ / ไฟล์เปลี่ยน -> URL ใหม่ -> โหลดใหม่ทันที
+ * (เดิมใช้ time() ทำให้ URL เปลี่ยนทุกครั้งที่เปิดหน้า รูปเลยถูกโหลดใหม่ทุกครั้ง)
+ */
+function asset_url(string $path): string
+{
+    if ($path === '' || is_url($path)) return $path;
+    $file  = __DIR__ . '/' . $path;
+    $mtime = is_file($file) ? @filemtime($file) : false;
+    return $mtime ? $path . '?v=' . $mtime : $path;
+}
+
 function resolve_profile_image(?string $image): string
 {
     if (empty($image)) return DEFAULT_AVATAR_URL;
-    return is_url($image) ? $image : PROFILE_IMG_DIR . $image;
+    return is_url($image) ? $image : asset_url(PROFILE_IMG_DIR . $image);
 }
 
 function resolve_news_attachment(?string $path): string
@@ -279,7 +297,7 @@ function build_news_items(array $announcements): array
             'title'     => $news['title'],
             'content'   => $news['content'],
             'date'      => date('d/m/Y H:i', strtotime($news['created_at'])),
-            'image_url' => $isImage ? $path . '?v=' . time() : null,
+            'image_url' => $isImage ? asset_url($path) : null,
         ];
     }
     return $items;
@@ -475,6 +493,8 @@ $profile = [
     'unit'  => build_student_unit($student),
     'image' => resolve_profile_image($student['image'] ?? ''),
 ];
+
+ob_start(); // เก็บ HTML ไว้ก่อน เพื่อคำนวณ ETag และตอบ 304 ท้ายไฟล์
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -486,6 +506,9 @@ $profile = [
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>หน้าหลัก - MTTS</title>
   <link rel="manifest" href="manifest.json">
+  <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
   <style>
@@ -617,7 +640,7 @@ $profile = [
 
     <header class="top-header">
       <div class="header-left">
-        <img src="<?= e(APP_LOGO_URL) ?>" alt="Logo" class="school-logo">
+        <img src="<?= e(APP_LOGO_URL) ?>" alt="Logo" class="school-logo" width="40" height="40" decoding="async">
         <div class="school-name">
           <h1>กองพันนักเรียนที่ 1</h1>
           <p>โรงเรียนช่างฝีมือทหาร</p>
@@ -638,7 +661,7 @@ $profile = [
       </div>
 
       <a href="profile.php" class="student-card fade-in-up delay-2" aria-label="โปรไฟล์ของฉัน">
-        <img src="<?= e($profile['image']) ?>" alt="Profile" class="profile-img">
+        <img src="<?= e($profile['image']) ?>" alt="Profile" class="profile-img" width="64" height="64" decoding="async">
         <div class="student-info">
           <h2><?= e($profile['name']) ?></h2>
           <p><?= e($profile['code']) ?></p>
@@ -692,7 +715,7 @@ $profile = [
               <article class="news-card">
                 <?php if ($news['image_url']): ?>
                   <div class="news-media" data-full="<?= e($news['image_url']) ?>">
-                    <img src="<?= e($news['image_url']) ?>" alt="ข่าวสาร" loading="lazy">
+                    <img src="<?= e($news['image_url']) ?>" alt="ข่าวสาร" loading="lazy" decoding="async">
                     <div class="news-tag">ประกาศ</div>
                   </div>
                 <?php else: ?>
@@ -885,7 +908,15 @@ $profile = [
             applicationServerKey: urlB64ToUint8Array(publicKey)
           });
         }
-        await sendSubscriptionToServer(subscription); // ซิงก์ทุกครั้ง เผื่อ endpoint เปลี่ยน
+        // ซิงก์ไปเซิร์ฟเวอร์เฉพาะเมื่อ endpoint/บัญชีเปลี่ยน หรือเกิน 7 วัน (เดิมยิง POST ทุกครั้งที่เปิดหน้า)
+        const SYNC_KEY = 'mtts_push_synced';
+        const sig = subscription.endpoint + '|' + <?= json_encode((string)$_SESSION['student_code']) ?>;
+        let last = null;
+        try { last = JSON.parse(localStorage.getItem(SYNC_KEY) || 'null'); } catch (_) {}
+        if (!last || last.sig !== sig || Date.now() - last.t > 7 * 864e5) {
+          await sendSubscriptionToServer(subscription);
+          try { localStorage.setItem(SYNC_KEY, JSON.stringify({ sig, t: Date.now() })); } catch (_) {}
+        }
         return subscription;
       }
 
@@ -973,12 +1004,20 @@ $profile = [
 
     /* ---------- 7. เช็กโหมดปิดปรับปรุงแบบ real-time ---------- */
     function initMaintenanceWatch() {
-      setInterval(() => {
+      const POLL_MS = 60000; // ทุก 60 วินาที และเช็กเฉพาะตอนหน้าจออยู่หน้านี้
+      let timer = null;
+      const check = () => {
         fetch('?check_status=1&_t=' + Date.now(), { cache: 'no-store' })
           .then((r) => r.json())
           .then((d) => { if (d.is_maintenance) location.reload(); })
           .catch(() => {});
-      }, 30000);
+      };
+      const start = () => { if (!timer) timer = setInterval(check, POLL_MS); };
+      const stop  = () => { clearInterval(timer); timer = null; };
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') { check(); start(); } else { stop(); }
+      });
+      if (document.visibilityState === 'visible') start();
     }
 
     /* ---------- 8. แจ้งเตือนเมื่อปิดหน้า / สลับออกจากแอป ---------- */
@@ -1040,3 +1079,20 @@ $profile = [
   </script>
 </body>
 </html>
+<?php
+/* ========== 7. ส่งผลลัพธ์: ETag + 304 + บีบอัด ========== */
+$html = ob_get_clean();
+$etag = '"' . md5($html) . '"';
+header('ETag: ' . $etag);
+
+// เทียบแบบหลวมๆ เผื่อเซิร์ฟเวอร์เติม W/ หรือ -gzip ต่อท้าย ETag
+$inm = $_SERVER['HTTP_IF_NONE_MATCH'] ?? '';
+if ($inm !== '' && strpos($inm, trim($etag, '"')) !== false) {
+    http_response_code(304);
+    exit();
+}
+
+if (!headers_sent() && !ini_get('zlib.output_compression') && extension_loaded('zlib')) {
+    ob_start('ob_gzhandler'); // บีบอัด HTML (ลดขนาดราว 70-80%) ถ้าเซิร์ฟเวอร์ยังไม่ได้บีบให้
+}
+echo $html;
