@@ -3,6 +3,9 @@ ob_start();
 session_start();
 
 header('Content-Type: application/json; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, private');
+header('Pragma: no-cache');
+header('Expires: 0');
 
 error_reporting(E_ALL);
 ini_set('display_errors', 0);
