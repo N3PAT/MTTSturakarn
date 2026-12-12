@@ -1,7 +1,8 @@
 <?php
 /**
  * admin_fitness_entry.php — กรอกคะแนนสมรรถภาพร่างกายทีละคน (แอดมิน)
- *   - เลือก "ครั้งที่" -> แตะชื่อ -> กรอก ดึงข้อ/ดันพื้น/ลุก-นั่ง/วิ่ง -> เห็นคะแนนทันที -> บันทึก (หรือ "บันทึกและถัดไป")
+ *   - สร้างครั้งใหม่ = ดึงรายชื่อจาก students ทั้งหมดให้ทันที (อายุใช้จากครั้งก่อน)
+ *   - ค้นหาชื่อ/รหัส (กด Enter เมื่อเหลือคนเดียวเพื่อเปิด) -> กรอกผล เห็นคะแนนทันที -> บันทึก -> ช่องค้นหาถูกล้างเพื่อค้นคนต่อไป
  *   - คะแนนคำนวณซ้ำฝั่งเซิร์ฟเวอร์ทุกครั้งตามเกณฑ์ใน fitness_standards.php (ไม่เชื่อค่าจากเบราว์เซอร์)
  *   - เพิ่มรายชื่อใหม่ / สร้างครั้งใหม่ได้ในหน้านี้ — ใช้ตารางเดียวกับ admin_fitness.php
  * ไฟล์ที่ต้องมี: db.php, fitness_standards.php (และรัน fitness_setup.sql แล้ว)
@@ -134,6 +135,46 @@ function save_row(mysqli $conn, string $csrf): void
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_GET['action'] ?? '') === 'save') { save_row($conn, $csrf); }
 
+/* ===================== ดึงรายชื่อนักเรียนเข้าครั้งใหม่ ===================== */
+/** ดึงจากตาราง students ทั้งหมด; อายุ (และชื่อ/หมวด/ร้อยที่หาจาก students ไม่เจอ) ใช้จากครั้งก่อน; สถานะเริ่มต้น = ยังไม่กรอก */
+function seed_roster(mysqli $conn, int $rid, int $no): array
+{
+    $cols = [];
+    $rs = $conn->query('SHOW COLUMNS FROM students');
+    while ($x = $rs->fetch_assoc()) { $cols[strtolower($x['Field'])] = $x['Field']; }
+    $pick = function (array $c) use ($cols) { foreach ($c as $k) { if (isset($cols[$k])) return '`' . str_replace('`', '', $cols[$k]) . '`'; } return null; };
+    $code = $pick(['student_code']);
+    if ($code === null) return ['n' => 0, 'warn' => 'ตาราง students ไม่มีคอลัมน์ student_code'];
+
+    $nameCol = $pick(['full_name', 'fullname', 'student_name', 'name']);
+    $first = $pick(['first_name', 'firstname', 'fname']);
+    $last = $pick(['last_name', 'lastname', 'lname', 'surname']);
+    $prefix = $pick(['prefix', 'rank', 'title']);
+    if ($nameCol !== null) $nameExpr = 's.' . $nameCol;
+    elseif ($first !== null && $last !== null) $nameExpr = 'CONCAT_WS(" ", ' . ($prefix ? 's.' . $prefix . ', ' : '') . 's.' . $first . ', s.' . $last . ')';
+    else $nameExpr = 'NULL';
+    $plt = $pick(['platoon', 'mu']); $com = $pick(['company', 'roi']);
+    $pltExpr = $plt ? 'NULLIF(CAST(s.' . $plt . ' AS UNSIGNED), 0)' : 'NULL';
+    $comExpr = $com ? 'NULLIF(CAST(s.' . $com . ' AS UNSIGNED), 0)' : 'NULL';
+
+    $st = $conn->prepare('SELECT id FROM fitness_rounds WHERE id <> ? ORDER BY CASE WHEN round_no < ? THEN 0 ELSE 1 END, round_no DESC LIMIT 1');
+    $st->bind_param('ii', $rid, $no); $st->execute();
+    $prev = (int)(($st->get_result()->fetch_assoc())['id'] ?? 0); $st->close();
+
+    $sql = 'INSERT INTO fitness_results (round_id, student_code, full_name, platoon, company, age, status)
+            SELECT ?, s.' . $code . ', COALESCE(' . $nameExpr . ', p.full_name), COALESCE(' . $pltExpr . ', p.platoon), COALESCE(' . $comExpr . ', p.company), p.age, "absent"
+              FROM students s
+              LEFT JOIN fitness_results p ON p.round_id = ? AND p.student_code = s.' . $code . '
+             WHERE s.' . $code . ' <> ""';
+    $st = $conn->prepare($sql);
+    $st->bind_param('ii', $rid, $prev); $st->execute();
+    $n = (int)$st->affected_rows; $st->close();
+    $warn = [];
+    if ($nameExpr === 'NULL' && !$prev) $warn[] = 'ไม่พบคอลัมน์ชื่อใน students';
+    if (!$prev) $warn[] = 'ยังไม่มีครั้งก่อน จึงไม่มีอายุให้ — กรอกอายุตอนบันทึก';
+    return ['n' => $n, 'warn' => implode(' · ', $warn)];
+}
+
 /* ===================== สร้างครั้งใหม่ (ฟอร์มปกติ) ===================== */
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $res = ['ok' => false, 'message' => 'คำสั่งไม่ถูกต้อง'];
@@ -159,9 +200,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } else {
                     $st = $conn->prepare('INSERT INTO fitness_rounds (round_no, title, test_date, created_by) VALUES (?,?,?,?)');
                     $st->bind_param('isss', $no, $title_db, $date_db, $admin); $st->execute();
-                    $go .= '?round=' . (int)$conn->insert_id;
+                    $new_id = (int)$conn->insert_id;
                     $st->close();
-                    $res = ['ok' => true, 'message' => 'สร้างครั้งที่ ' . $no . ' แล้ว — เพิ่มรายชื่อด้วยปุ่ม "+ เพิ่มรายชื่อ" หรืออัปโหลดรายชื่อจาก admin_fitness.php'];
+                    $go .= '?round=' . $new_id;
+                    $msg = 'สร้างครั้งที่ ' . $no . ' แล้ว';
+                    try {
+                        $seed = seed_roster($conn, $new_id, $no);
+                        $msg .= ' · ดึงรายชื่อนักเรียน ' . $seed['n'] . ' คนแล้ว' . ($seed['warn'] !== '' ? ' (' . $seed['warn'] . ')' : '');
+                    } catch (Throwable $e) {
+                        error_log('admin_fitness_entry seed: ' . $e->getMessage());
+                        $msg .= ' แต่ดึงรายชื่อจากตาราง students ไม่สำเร็จ — เพิ่มรายชื่อด้วยปุ่ม "+ เพิ่มรายชื่อ" หรืออัปโหลดจาก admin_fitness.php';
+                    }
+                    $res = ['ok' => true, 'message' => $msg];
                 }
             } catch (Throwable $e) {
                 error_log('admin_fitness_entry new_round: ' . $e->getMessage());
@@ -255,7 +305,7 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 <div class="app">
   <header class="top">
     <a href="admin_fitness.php" class="back" aria-label="กลับ"><i class="fas fa-chevron-left"></i></a>
-    <div><h1>กรอกคะแนนสมรรถภาพ</h1><p>แตะชื่อเพื่อกรอกผล · คะแนนคำนวณอัตโนมัติ</p></div>
+    <div><h1>กรอกคะแนนสมรรถภาพ</h1><p>ค้นหาชื่อ/รหัส → กรอกผล → บันทึก แล้วค้นคนต่อไป</p></div>
   </header>
 
   <?php if ($flash): ?><div class="flash <?= !empty($flash['ok']) ? 'ok' : 'bad' ?>"><?= h($flash['message'] ?? '') ?></div><?php endif; ?>
@@ -334,7 +384,6 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
       <button class="btn btn-gray" id="cancelBtn" type="button">ปิด</button>
       <button class="btn btn-primary" id="saveBtn" type="button">บันทึก</button>
     </div>
-    <button class="btn btn-soft btn-block" id="nextBtn" type="button" style="margin-top:10px"><i class="fas fa-forward"></i> บันทึกและถัดไป</button>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -463,14 +512,14 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
 
   function err(m) { var n = $('shErr'); n.textContent = m; n.style.display = 'block'; n.scrollIntoView({ block: 'nearest' }); }
 
-  function save(goNext) {
+  function save() {
     var code = mode === 'new' ? $('fCode').value.trim() : cur.code;
     var body = {
       csrf: CSRF, round_id: RID, mode: mode, code: code, name: $('fName').value, platoon: $('fPlt').value, company: $('fCom').value,
       status: status, sex: sex, age: $('fAge').value, pullups: $('fPull').value, pushups: $('fPush').value, situps: $('fSit').value,
       run: $('fRun').value, note: $('fNote').value
     };
-    var btns = [$('saveBtn'), $('nextBtn')]; btns.forEach(function (b) { b.disabled = true; });
+    var btns = [$('saveBtn')]; btns.forEach(function (b) { b.disabled = true; });
     fetch('admin_fitness_entry.php?action=save', {
       method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body)
@@ -482,17 +531,13 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
         if (idx < 0) { ROWS.push(d.row); ROWS.sort(function (a, b) { return a.code < b.code ? -1 : 1; }); } else ROWS[idx] = d.row;
         render();
         toast('บันทึก ' + (d.row.name || d.row.code) + ' แล้ว');
-        var nxt = null;
-        if (goNext) {
-          var start = ROWS.map(function (r) { return r.code; }).indexOf(d.row.code);
-          for (var k = 1; k <= ROWS.length && !nxt; k++) { var c = ROWS[(start + k) % ROWS.length]; if (pending(c)) nxt = c; }
-        }
-        if (nxt) openSheet(nxt); else { closeSheet(); if (goNext) toast('กรอกครบทุกคนแล้ว'); }
+        closeSheet(); $('q').value = ''; filter = filter === 'done' ? 'all' : filter; render(); $('q').focus();
       })
       .catch(function () { btns.forEach(function (b) { b.disabled = false; }); err('เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่'); });
   }
-  $('saveBtn').onclick = function () { save(false); };
-  $('nextBtn').onclick = function () { save(true); };
+  $('saveBtn').onclick = save;
+  $('fRun').addEventListener('keydown', function (e) { if (e.key === 'Enter') save(); });
+  $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { var v = visible(); if (v.length === 1) { e.preventDefault(); openSheet(v[0]); } } });
   $('q').addEventListener('input', render);
   render();
 })();
