@@ -136,7 +136,7 @@ function save_row(mysqli $conn, string $csrf): void
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_GET['action'] ?? '') === 'save') { save_row($conn, $csrf); }
 
 /* ===================== ดึงรายชื่อนักเรียนเข้าครั้งใหม่ ===================== */
-/** ดึงจากตาราง students ทั้งหมด; อายุ (และชื่อ/หมวด/ร้อยที่หาจาก students ไม่เจอ) ใช้จากครั้งก่อน; สถานะเริ่มต้น = ยังไม่กรอก */
+/** ดึงจากตาราง students ทั้งหมด (คนที่ status = resigned ใส่สถานะ "ลาออก" ให้เลย); อายุ (และชื่อ/หมวด/ร้อยที่หาจาก students ไม่เจอ) ใช้จากครั้งก่อน; สถานะเริ่มต้น = ยังไม่กรอก */
 function seed_roster(mysqli $conn, int $rid, int $no): array
 {
     $cols = [];
@@ -154,6 +154,8 @@ function seed_roster(mysqli $conn, int $rid, int $no): array
     elseif ($first !== null && $last !== null) $nameExpr = 'CONCAT_WS(" ", ' . ($prefix ? 's.' . $prefix . ', ' : '') . 's.' . $first . ', s.' . $last . ')';
     else $nameExpr = 'NULL';
     $plt = $pick(['platoon', 'mu']); $com = $pick(['company', 'roi']);
+    $stCol = $pick(['status']);
+    $stExpr = $stCol ? 'CASE WHEN s.' . $stCol . ' = "resigned" THEN "resigned" ELSE "absent" END' : '"absent"';
     $pltExpr = $plt ? 'NULLIF(CAST(s.' . $plt . ' AS UNSIGNED), 0)' : 'NULL';
     $comExpr = $com ? 'NULLIF(CAST(s.' . $com . ' AS UNSIGNED), 0)' : 'NULL';
 
@@ -162,7 +164,7 @@ function seed_roster(mysqli $conn, int $rid, int $no): array
     $prev = (int)(($st->get_result()->fetch_assoc())['id'] ?? 0); $st->close();
 
     $sql = 'INSERT INTO fitness_results (round_id, student_code, full_name, platoon, company, age, status)
-            SELECT ?, s.' . $code . ', COALESCE(' . $nameExpr . ', p.full_name), COALESCE(' . $pltExpr . ', p.platoon), COALESCE(' . $comExpr . ', p.company), p.age, "absent"
+            SELECT ?, s.' . $code . ', COALESCE(' . $nameExpr . ', p.full_name), COALESCE(' . $pltExpr . ', p.platoon), COALESCE(' . $comExpr . ', p.company), p.age, ' . $stExpr . '
               FROM students s
               LEFT JOIN fitness_results p ON p.round_id = ? AND p.student_code = s.' . $code . '
              WHERE s.' . $code . ' <> ""';
