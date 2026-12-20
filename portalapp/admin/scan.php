@@ -63,17 +63,17 @@ function omr_layout(): array
     $cols = [];
     for ($i = 0; $i < 10; $i++) { $cols[] = 33 + 6 * $i; }
     $groups = [
-        ['id',      5,  46.0, 'รหัสนักเรียน 5 หลัก',        ['หลักที่ 1', 'หลักที่ 2', 'หลักที่ 3', 'หลักที่ 4', 'หลักที่ 5']],
-        ['pullups', 2,  86.0, 'ดึงข้อ (ครั้ง)',             ['สิบ', 'หน่วย']],
-        ['pushups', 3, 105.0, 'ดันพื้น (ครั้ง)',            ['ร้อย', 'สิบ', 'หน่วย']],
-        ['situps',  3, 131.0, 'ลุกนั่ง (ครั้ง)',            ['ร้อย', 'สิบ', 'หน่วย']],
-        ['run',     2, 157.0, 'วิ่ง 2 กม. (นาที : วินาที)', ['นาที สิบ', 'นาที หน่วย']],
-        ['run',     2, 172.0, '',                           ['วินาที สิบ', 'วินาที หน่วย']],
+        ['id',      5,  48.0, 'รหัสประจำตัว',                ['หลัก 1', 'หลัก 2', 'หลัก 3', 'หลัก 4', 'หลัก 5']],
+        ['pullups', 2,  87.5, 'ดึงข้อ (ครั้ง)',              ['สิบ', 'หน่วย']],
+        ['pushups', 3, 107.5, 'ดันพื้น (ครั้ง)',             ['ร้อย', 'สิบ', 'หน่วย']],
+        ['situps',  3, 134.0, 'ลุกนั่ง (ครั้ง)',             ['ร้อย', 'สิบ', 'หน่วย']],
+        ['run',     2, 160.5, 'วิ่ง 2 กม. (นาที . วินาที)',  ['น.สิบ', 'น.หน่วย']],
+        ['run',     2, 173.5, '',                            ['ว.สิบ', 'ว.หน่วย']],
     ];
     $rows = []; $titles = [];
     foreach ($groups as [$field, $n, $y0, $title, $labels]) {
-        if ($title !== '') { $titles[] = ['text' => $title, 'y' => $y0 - 6]; }
-        for ($k = 0; $k < $n; $k++) { $rows[] = ['field' => $field, 'y' => $y0 + 7.0 * $k, 'label' => $labels[$k]]; }
+        if ($title !== '') { $titles[] = ['text' => $title, 'y' => $y0 - 9]; } // y = ขอบบนของแถบหัวข้อสีเทา
+        for ($k = 0; $k < $n; $k++) { $rows[] = ['field' => $field, 'y' => $y0 + 6.5 * $k, 'label' => $labels[$k]]; }
     }
     return [
         'cols' => $cols, 'rows' => $rows, 'titles' => $titles, 'D' => 5.0,
@@ -95,21 +95,28 @@ if ($action === 'sheet') {
         foreach ($L['marks'] as [$mx, $my]) {
             $o .= '<rect x="' . $f($mx - $L['D'] / 2) . '" y="' . $f($my - $L['D'] / 2) . '" width="' . $L['D'] . '" height="' . $L['D'] . '" fill="#000"/>';
         }
-        $o .= '<text x="49.5" y="18" text-anchor="middle" font-size="4.4" font-weight="700">กระดาษคำตอบสมรรถภาพทางกาย</text>';
-        $o .= '<text x="11" y="27" font-size="3.2">ชื่อ-สกุล</text><line x1="27" y1="27.6" x2="88" y2="27.6" stroke="#444" stroke-width="0.25"/>';
-        $o .= '<text x="49.5" y="34" text-anchor="middle" font-size="2.6" fill="#555">ใช้ดินสอ 2B ฝนวงกลมให้ดำสนิท · ห้ามขีดฆ่า</text>';
+        $o .= '<text x="49.5" y="15.5" text-anchor="middle" font-size="4.6" font-weight="700">แบบบันทึกผลสมรรถภาพทางกาย</text>';
+        $o .= '<text x="49.5" y="20.5" text-anchor="middle" font-size="2.6" fill="#444">ใช้ดินสอ 2B ฝนวงกลมให้ดำเต็มวง</text>';
+        $ln = fn($x1, $x2, $y) => '<line x1="' . $x1 . '" y1="' . $y . '" x2="' . $x2 . '" y2="' . $y . '" stroke="#222" stroke-width="0.25"/>';
+        $o .= '<text x="11" y="28" font-size="3">ชื่อ-สกุล</text>' . $ln(24, 88, 28.4);
+        $o .= '<text x="11" y="34.5" font-size="3">สังกัด</text>' . $ln(21, 52, 34.9);
+        $o .= '<text x="56" y="34.5" font-size="3">วันที่</text>' . $ln(63, 88, 34.9);
         foreach ($L['titles'] as $t) {
-            $o .= '<text x="11" y="' . $f($t['y']) . '" font-size="3.3" font-weight="700">' . h($t['text']) . '</text>';
+            $o .= '<rect x="9" y="' . $f($t['y']) . '" width="81" height="4.5" fill="#e2e2e2"/>';
+            $o .= '<text x="49.5" y="' . $f($t['y'] + 3.3) . '" text-anchor="middle" font-size="3.1" font-weight="700">' . h($t['text']) . '</text>';
         }
         foreach ($L['rows'] as $r) {
             $y = $r['y'];
-            $o .= '<text x="11" y="' . $f($y + 0.9) . '" font-size="2.6" fill="#333">' . h($r['label']) . '</text>';
+            $o .= '<rect x="3.2" y="' . $f($y - 1) . '" width="4" height="2" fill="#000"/><rect x="91.8" y="' . $f($y - 1) . '" width="4" height="2" fill="#000"/>';
+            $o .= '<text x="10" y="' . $f($y + 0.9) . '" font-size="2.4" fill="#333">' . h($r['label']) . '</text>';
+            $o .= '<rect x="21" y="' . $f($y - 2.5) . '" width="6" height="5" fill="none" stroke="#333" stroke-width="0.25"/>';
             foreach ($L['cols'] as $d => $cx) {
                 $o .= '<circle cx="' . $f($cx) . '" cy="' . $f($y) . '" r="2.4" fill="none" stroke="#333" stroke-width="0.25"/>';
                 $o .= '<text x="' . $f($cx) . '" y="' . $f($y + 0.95) . '" text-anchor="middle" font-size="2.7" fill="#999">' . $d . '</text>';
             }
         }
-        $o .= '<text x="49.5" y="193" text-anchor="middle" font-size="2.4" fill="#777">MTTS · แผ่นที่ ' . ($n + 1) . '/3</text>';
+        $o .= '<text x="49.5" y="189.5" text-anchor="middle" font-size="2.2" fill="#444">ตัวอย่าง: วิ่ง 11.00 → ฝน 1 1 0 0 · รหัส 5 หลัก · เลขน้อยกว่า 10 เติม 0 นำหน้า</text>';
+        $o .= '<text x="49.5" y="193.5" text-anchor="middle" font-size="2.2" fill="#444">ดึงข้อ 2 หลัก · ดันพื้น/ลุกนั่ง 3 หลัก เช่น 45 ครั้ง → ฝน 0 4 5 · ช่องสี่เหลี่ยมไว้เขียนตัวเลขกำกับ</text>';
         return $o . '</svg>';
     };
     ?>
