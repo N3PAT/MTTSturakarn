@@ -76,7 +76,7 @@ function omr_layout(): array
         for ($k = 0; $k < $n; $k++) { $rows[] = ['field' => $field, 'y' => $y0 + 6.5 * $k, 'label' => $labels[$k]]; }
     }
     return [
-        'cols' => $cols, 'rows' => $rows, 'titles' => $titles, 'D' => 5.0,
+        'cols' => $cols, 'rows' => $rows, 'titles' => $titles, 'D' => 8.0,
         'marks' => [[8.5, 8.5], [90.5, 8.5], [8.5, 201.5], [90.5, 201.5]], // TL, TR, BL, BR
         'slip' => [99, 210],
     ];
@@ -397,7 +397,7 @@ const proj = (H, x, y) => { const d = H[6] * x + H[7] * y + 1; return [(H[0] * x
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
 /* หาสี่เหลี่ยมดำทึบทั้งภาพ (เครื่องหมายมุมของทุกแผ่น) */
-function findSquares(img, th) {
+function findSquares(img, th, minFill = 0.85, minCorners = 3) {
   const { g, w, h } = img, N = w * h, seen = new Uint8Array(N), stack = new Int32Array(N);
   const maxS = Math.max(w, h) * 0.10, minS = Math.max(6, Math.min(w, h) * 0.012), out = [];
   for (let i = 0; i < N; i++) {
@@ -413,28 +413,59 @@ function findSquares(img, th) {
       if (y < h - 1 && !seen[p + w] && g[p + w] < th) { seen[p + w] = 1; stack[sp++] = p + w; }
     }
     const bw = mxx - mnx + 1, bh = mxy - mny + 1, fill = area / (bw * bh), asp = bw / bh;
-    if (bw < minS || bh < minS || bw > maxS || bh > maxS || fill < 0.8 || asp < 0.7 || asp > 1.43) continue;
-    out.push({ x: (mnx + mxx) / 2, y: (mny + mxy) / 2, s: (bw + bh) / 2 });
+    if (bw < minS || bh < minS || bw > maxS || bh > maxS || fill < minFill || asp < 0.7 || asp > 1.43) continue;
+    // สี่เหลี่ยมจริงต้องดำถึงมุม (วงกลมที่ฝนดำจะไม่ดำที่มุม) — ตรวจ 4 มุมของกรอบ ต้องดำอย่างน้อย 3 จุด
+    const ix = Math.max(1, Math.round(0.12 * bw)), iy = Math.max(1, Math.round(0.12 * bh));
+    const cornersDark = (g[(mny + iy) * w + mnx + ix] < th) + (g[(mny + iy) * w + mxx - ix] < th) + (g[(mxy - iy) * w + mnx + ix] < th) + (g[(mxy - iy) * w + mxx - ix] < th);
+    if (cornersDark < minCorners) continue;
+    out.push({ x: (mnx + mxx) / 2, y: (mny + mxy) / 2, s: (bw + bh) / 2, w: bw, h: bh });
   }
   return out;
 }
 /* แยกแผ่น: 4 จุด = 1 แผ่น, 8 = 2 แผ่น, 12 = 3 แผ่น (เรียงซ้าย→ขวา) */
-function detectSlips(img) {
-  const th = otsu(img.g) * 0.85, sq = findSquares(img, th);
-  if (!sq.length) return { slips: [], count: 0 };
-  const med = median(sq.map(s => s.s)), keep = sq.filter(s => Math.abs(s.s - med) <= 0.3 * med), n = keep.length;
-  if (![4, 8, 12].includes(n)) return { slips: [], count: n, error: `พบสี่เหลี่ยมดำ ${n} จุด (ต้องครบ 4 / 8 / 12 จุด)` };
-  keep.sort((a, b) => a.x - b.x);
-  const slips = [];
-  for (let i = 0; i < n; i += 4) {
-    const grp = keep.slice(i, i + 4).sort((a, b) => a.y - b.y);
-    const top = grp.slice(0, 2).sort((a, b) => a.x - b.x), bot = grp.slice(2).sort((a, b) => a.x - b.x);
-    const f = [top[0], top[1], bot[0], bot[1]];
-    const wTop = Math.hypot(f[1].x - f[0].x, f[1].y - f[0].y), hLeft = Math.hypot(f[2].x - f[0].x, f[2].y - f[0].y), r = hLeft / wTop;
-    if (r < 1.8 || r > 3.1) return { slips: [], count: n, error: 'สัดส่วนมุมกระดาษไม่ตรง (กระดาษอาจหมุน 90° หรือเห็นไม่ครบ)' };
+/* จัดกลุ่มจุดมุม 4/8/12 จุดเป็นแผ่น: หา 4 มุมนอกสุดของทั้งชุด → ทำ homography ของทั้งชุด → ทำนายตำแหน่งมุมของแต่ละแผ่นแล้วจับคู่จุดที่ใกล้สุด
+   (ทนต่อการหมุน/เอียง/perspective ได้ดีกว่าการเรียงตามแกน x) */
+function groupSlips(keep) {
+  const k = keep.length / 4, pick = (f, mx) => keep.reduce((b, p) => (b === null || (mx ? f(p) > f(b) : f(p) < f(b))) ? p : b, null);
+  const TL = pick(p => p.x + p.y, false), BR = pick(p => p.x + p.y, true), TR = pick(p => p.x - p.y, true), BL = pick(p => p.x - p.y, false);
+  if (new Set([TL, TR, BL, BR]).size < 4) return null;
+  const Hs = solveH([[8.5, 8.5], [90.5 + 99 * (k - 1), 8.5], [8.5, 201.5], [90.5 + 99 * (k - 1), 201.5]], [TL, TR, BL, BR].map(p => [p.x, p.y]));
+  const used = new Set(), slips = [];
+  for (let j = 0; j < k; j++) {
+    const f = [];
+    for (const [mx, my] of LAYOUT.marks) {
+      const X = mx + 99 * j, [px, py] = proj(Hs, X, my), [qx, qy] = proj(Hs, X + 12, my), tol = Math.hypot(qx - px, qy - py);
+      let best = null, bd = tol;
+      for (const p of keep) { if (used.has(p)) continue; const d = Math.hypot(p.x - px, p.y - py); if (d < bd) { bd = d; best = p; } }
+      if (!best) return null; used.add(best); f.push(best);
+    }
     slips.push({ found: f, H: solveH(LAYOUT.marks, f.map(p => [p.x, p.y])) });
   }
-  return { slips, count: n };
+  return slips;
+}
+function detectAt(img, th, minFill, minCorners) {
+  const sq = findSquares(img, th, minFill, minCorners);
+  if (!sq.length) return { slips: [], count: 0, cands: [] };
+  const smax = Math.max(...sq.map(s => s.s)), big = sq.filter(s => s.s >= 0.75 * smax); // เครื่องหมายมุมใหญ่กว่าวงกลมฝน
+  const med = median(big.map(s => s.s)), keep = big.filter(s => Math.abs(s.s - med) <= 0.3 * med), n = keep.length;
+  if (![4, 8, 12].includes(n)) return { slips: [], count: n, cands: keep, error: `พบสี่เหลี่ยมดำ ${n} จุด (ต้องครบ 4 / 8 / 12 จุด)` };
+  const slips = groupSlips(keep);
+  if (!slips) return { slips: [], count: n, cands: keep, error: 'จัดกลุ่มเครื่องหมายมุมเป็นแผ่นไม่ได้ (เห็นไม่ครบ/เอียงมาก/กระดาษหมุน 90°)' };
+  for (const sl of slips) {
+    const f = sl.found, wTop = Math.hypot(f[1].x - f[0].x, f[1].y - f[0].y), hLeft = Math.hypot(f[2].x - f[0].x, f[2].y - f[0].y), r = hLeft / wTop;
+    if (r < 1.3 || r > 4) return { slips: [], count: n, cands: keep, error: 'สัดส่วนมุมกระดาษไม่ตรง (กระดาษอาจหมุน 90° หรือเห็นไม่ครบ)' };
+  }
+  return { slips, count: n, cands: keep };
+}
+/* ลองหลายระดับเกณฑ์ความดำ (รับมือแสงไม่เท่ากัน/เงา) จนกว่าจะได้ 4/8/12 จุด */
+function detectSlips(img) {
+  const base = otsu(img.g); let first = null;
+  for (const [fillMin, corners] of [[0.85, 3], [0.75, 2]]) for (const k of [0.85, 0.6, 0.45]) {
+    const r = detectAt(img, Math.min(base * k, 120), fillMin, corners);
+    if (r.slips.length) return r;
+    if (!first || (r.count > 0 && first.count === 0)) first = r;
+  }
+  return first;
 }
 /* อ่านการฝนของ 1 แผ่นด้วย homography H */
 function readSlip(img, H) {
@@ -657,7 +688,10 @@ function processLive(img, det) {
   const ov = $('#ov'); ov.width = cap.width; ov.height = cap.height;
   const o = ov.getContext('2d'); o.clearRect(0, 0, ov.width, ov.height);
   o.lineWidth = Math.max(3, cap.width / 400); o.font = `bold ${Math.round(cap.width / 42)}px sans-serif`;
-  if (det.error) { if (det.error !== live.lastErr) { live.lastErr = det.error; log(det.error, 'warn'); } } else live.lastErr = '';
+  const now0 = Date.now(), idleMsg = det.error || (det.slips.length ? '' : `ยังไม่พบสี่เหลี่ยมดำมุมกระดาษ (เห็น ${det.count} จุด) — ให้เห็นมุมดำครบและไม่เงา/สะท้อนแสง`);
+  if (idleMsg && (idleMsg !== live.lastErr ? now0 - (live.lastErrT || 0) > 2000 : now0 - (live.lastErrT || 0) > 6000)) { live.lastErr = idleMsg; live.lastErrT = now0; log(idleMsg, 'warn'); }
+  if (!idleMsg) live.lastErr = '';
+  if (!det.slips.length && det.cands) { o.strokeStyle = '#facc15'; det.cands.forEach(c => o.strokeRect(c.x - c.w / 2 - 3, c.y - c.h / 2 - 3, c.w + 6, c.h + 6)); }
   const relaxed = $('#relax').checked, now = Date.now(), seen = new Set();
 
   det.slips.forEach((s, i) => {
