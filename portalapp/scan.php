@@ -24,11 +24,19 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 if (!isset($pdo) || !($pdo instanceof PDO)) {
-    $DB = ['host' => 'localhost', 'name' => 'mtts', 'user' => 'root', 'pass' => ''];   // <-- แก้ให้ตรงกับเซิร์ฟเวอร์
-    $pdo = new PDO(
-        "mysql:host={$DB['host']};dbname={$DB['name']};charset=utf8mb4",
-        $DB['user'],
-        $DB['pass'],
+    // ใช้ค่าเดียวกับที่ระบบเดิมใช้เชื่อมฐานข้อมูล (ดูในไฟล์ config/db ของ portalapp)
+    $DB = [
+        'host'   => '127.0.0.1',   // ใช้ 127.0.0.1 (TCP) แทน localhost เพื่อเลี่ยงปัญหาไม่พบไฟล์ socket
+        'port'   => 3306,          // ถ้า MySQL อยู่ใน Docker/เครื่องอื่น ให้ใส่ host และพอร์ตที่ถูกต้อง
+        'socket' => '',            // ถ้าต้องใช้ socket เช่น '/var/run/mysqld/mysqld.sock' ให้ใส่ตรงนี้ (host จะถูกละไว้)
+        'name'   => 'mtts',
+        'user'   => 'root',
+        'pass'   => '',
+    ];
+    $dsn = $DB['socket'] !== ''
+        ? "mysql:unix_socket={$DB['socket']};dbname={$DB['name']};charset=utf8mb4"
+        : "mysql:host={$DB['host']};port={$DB['port']};dbname={$DB['name']};charset=utf8mb4";
+    $pdo = new PDO($dsn, $DB['user'], $DB['pass'],
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
     );
 }
