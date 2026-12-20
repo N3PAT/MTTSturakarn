@@ -1,10 +1,13 @@
 <?php
 /**
- * scan.php — หน้าสแกนกระดาษคำตอบ OMR สมรรถภาพทางกาย (MTTS)  · วางไว้โฟลเดอร์ admin/ ข้าง admin_fitness_entry.php
- *  - อัปโหลดรูป/ไฟล์สแกน หรือถ่ายจากกล้อง (รองรับแผ่นที่ตัดแล้ว และ A4 แนวนอนทั้งหน้า 3 แผ่น)
- *  - อ่านรหัส 5 หลัก + ดึงข้อ/ดันพื้น/ลุกนั่ง/วิ่ง ในเบราว์เซอร์ ให้ตรวจ/แก้ไขก่อนบันทึก
- *  - บันทึกลง fitness_results ตารางเดียวกับ admin_fitness_entry.php และคิดคะแนนใหม่ฝั่งเซิร์ฟเวอร์ตาม fitness_standards.php
+ * scan.php — สแกนกระดาษคำตอบ OMR สมรรถภาพทางกาย (MTTS) · วางไว้โฟลเดอร์ admin/ ข้าง admin_fitness_entry.php
+ *  - อัปโหลดรูป/ไฟล์สแกน หรือ "กล้องเว็บแคมสด" (live) พร้อม log
+ *  - ภาพ A4 แนวนอนที่มี 3 แผ่นย่อย ระบบหาสี่เหลี่ยมดำ 12 จุดแล้วแยกเป็น 3 แผ่นเอง (รูปแผ่นเดียว = 4 จุด, 2 แผ่น = 8 จุด)
+ *  - รหัส 5 หลัก · ดึงข้อ 2 หลัก · ดันพื้น 3 หลัก · ลุกนั่ง 3 หลัก · วิ่ง นาที 2 หลัก + วินาที 2 หลัก
+ *  - ?action=sheet = หน้าพิมพ์กระดาษคำตอบ (A4 แนวนอน 3 แผ่น) สร้างจาก LAYOUT ชุดเดียวกับตัวอ่าน
+ *  - บันทึกลง fitness_results และคิดคะแนนใหม่ฝั่งเซิร์ฟเวอร์ตาม fitness_standards.php
  * ไฟล์ที่ต้องมี: db.php, fitness_standards.php
+ * หมายเหตุ: กล้องเว็บแคมใช้ได้เฉพาะหน้าที่เปิดผ่าน https:// (หรือ localhost)
  */
 date_default_timezone_set('Asia/Bangkok');
 session_start();
@@ -51,7 +54,91 @@ function json_out(array $d, int $http = 200): void
     exit;
 }
 
+/**
+ * LAYOUT กระดาษ 1 แผ่น (หน่วย มม., แผ่น 99 x 210) — ใช้ทั้งตอนพิมพ์และตอนอ่าน ห้ามแก้ฝั่งเดียว
+ * แต่ละแถว = 1 หลัก (ฝน 0-9) ; ดันพื้น/ลุกนั่ง 3 แถว (ร้อย สิบ หน่วย)
+ */
+function omr_layout(): array
+{
+    $cols = [];
+    for ($i = 0; $i < 10; $i++) { $cols[] = 33 + 6 * $i; }
+    $groups = [
+        ['id',      5,  46.0, 'รหัสนักเรียน 5 หลัก',        ['หลักที่ 1', 'หลักที่ 2', 'หลักที่ 3', 'หลักที่ 4', 'หลักที่ 5']],
+        ['pullups', 2,  86.0, 'ดึงข้อ (ครั้ง)',             ['สิบ', 'หน่วย']],
+        ['pushups', 3, 105.0, 'ดันพื้น (ครั้ง)',            ['ร้อย', 'สิบ', 'หน่วย']],
+        ['situps',  3, 131.0, 'ลุกนั่ง (ครั้ง)',            ['ร้อย', 'สิบ', 'หน่วย']],
+        ['run',     2, 157.0, 'วิ่ง 2 กม. (นาที : วินาที)', ['นาที สิบ', 'นาที หน่วย']],
+        ['run',     2, 172.0, '',                           ['วินาที สิบ', 'วินาที หน่วย']],
+    ];
+    $rows = []; $titles = [];
+    foreach ($groups as [$field, $n, $y0, $title, $labels]) {
+        if ($title !== '') { $titles[] = ['text' => $title, 'y' => $y0 - 6]; }
+        for ($k = 0; $k < $n; $k++) { $rows[] = ['field' => $field, 'y' => $y0 + 7.0 * $k, 'label' => $labels[$k]]; }
+    }
+    return [
+        'cols' => $cols, 'rows' => $rows, 'titles' => $titles, 'D' => 5.0,
+        'marks' => [[8.5, 8.5], [90.5, 8.5], [8.5, 201.5], [90.5, 201.5]], // TL, TR, BL, BR
+        'slip' => [99, 210],
+    ];
+}
+
 $action = $_GET['action'] ?? '';
+
+/* ---------- หน้าพิมพ์กระดาษคำตอบ A4 แนวนอน 3 แผ่น ---------- */
+if ($action === 'sheet') {
+    $L = omr_layout();
+    [$sw, $sh] = $L['slip'];
+    $f = fn($v) => number_format((float)$v, 2, '.', '');
+    $svg = function (int $n) use ($L, $sw, $sh, $f): string {
+        $o = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' . $sw . ' ' . $sh . '" width="' . $sw . 'mm" height="' . $sh . 'mm" font-family="Sarabun, Tahoma, sans-serif">';
+        if ($n > 0) { $o .= '<line x1="0.2" y1="0" x2="0.2" y2="' . $sh . '" stroke="#aaa" stroke-width="0.2" stroke-dasharray="2 2"/>'; }
+        foreach ($L['marks'] as [$mx, $my]) {
+            $o .= '<rect x="' . $f($mx - $L['D'] / 2) . '" y="' . $f($my - $L['D'] / 2) . '" width="' . $L['D'] . '" height="' . $L['D'] . '" fill="#000"/>';
+        }
+        $o .= '<text x="49.5" y="18" text-anchor="middle" font-size="4.4" font-weight="700">กระดาษคำตอบสมรรถภาพทางกาย</text>';
+        $o .= '<text x="11" y="27" font-size="3.2">ชื่อ-สกุล</text><line x1="27" y1="27.6" x2="88" y2="27.6" stroke="#444" stroke-width="0.25"/>';
+        $o .= '<text x="49.5" y="34" text-anchor="middle" font-size="2.6" fill="#555">ใช้ดินสอ 2B ฝนวงกลมให้ดำสนิท · ห้ามขีดฆ่า</text>';
+        foreach ($L['titles'] as $t) {
+            $o .= '<text x="11" y="' . $f($t['y']) . '" font-size="3.3" font-weight="700">' . h($t['text']) . '</text>';
+        }
+        foreach ($L['rows'] as $r) {
+            $y = $r['y'];
+            $o .= '<text x="11" y="' . $f($y + 0.9) . '" font-size="2.6" fill="#333">' . h($r['label']) . '</text>';
+            foreach ($L['cols'] as $d => $cx) {
+                $o .= '<circle cx="' . $f($cx) . '" cy="' . $f($y) . '" r="2.4" fill="none" stroke="#333" stroke-width="0.25"/>';
+                $o .= '<text x="' . $f($cx) . '" y="' . $f($y + 0.95) . '" text-anchor="middle" font-size="2.7" fill="#999">' . $d . '</text>';
+            }
+        }
+        $o .= '<text x="49.5" y="193" text-anchor="middle" font-size="2.4" fill="#777">MTTS · แผ่นที่ ' . ($n + 1) . '/3</text>';
+        return $o . '</svg>';
+    };
+    ?>
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<title>พิมพ์กระดาษคำตอบสมรรถภาพทางกาย (A4 แนวนอน 3 แผ่น)</title>
+<style>
+  @page { size: A4 landscape; margin: 0; }
+  html, body { margin: 0; background: #8a8f98; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sheet { width: 297mm; height: 210mm; display: flex; background: #fff; margin: 0 auto; }
+  .sheet svg { display: block; flex: none; }
+  .tb { position: fixed; top: 8px; left: 8px; background: #fff; padding: 8px 12px; border-radius: 8px; font: 14px "Sarabun", Tahoma, sans-serif; box-shadow: 0 2px 8px #0004; max-width: 260px; }
+  .tb button { font: inherit; padding: 6px 14px; margin-bottom: 6px; }
+  @media print { html, body { background: #fff; } .tb { display: none; } }
+</style>
+</head>
+<body>
+<div class="tb">
+  <button onclick="print()">พิมพ์</button><br>
+  พิมพ์ที่ขนาด 100% (ไม่ใช้ Fit to page) · กระดาษ A4 แนวนอน · ตัดตามเส้นประเป็น 3 แผ่น
+</div>
+<div class="sheet"><?= $svg(0) . $svg(1) . $svg(2) ?></div>
+</body>
+</html>
+    <?php
+    exit;
+}
 
 /* ---------- ค้นชื่อ/อายุ/ผลเดิมจากรหัสนักเรียน ---------- */
 if ($action === 'lookup') {
@@ -164,6 +251,13 @@ $rounds = [];
 $rs = $conn->query('SELECT id, round_no, title, test_date FROM fitness_rounds ORDER BY round_no DESC');
 while ($r = $rs->fetch_assoc()) { $rounds[] = $r; }
 $selRound = (int)($_GET['round'] ?? ($rounds[0]['id'] ?? 0));
+
+$L = omr_layout();
+$jsLayout = [
+    'cols'  => $L['cols'],
+    'rows'  => array_map(fn($r) => ['field' => $r['field'], 'y' => $r['y']], $L['rows']),
+    'marks' => $L['marks'],
+];
 ?>
 <!doctype html>
 <html lang="th">
@@ -175,18 +269,30 @@ $selRound = (int)($_GET['round'] ?? ($rounds[0]['id'] ?? 0));
   :root { --bg:#f5f6f8; --card:#fff; --ink:#1c1f24; --mut:#6b7280; --line:#e2e5ea; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --pri:#1d4ed8; }
   @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --card:#1d2026; --ink:#e8eaee; --mut:#98a0ad; --line:#2d323b; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --pri:#6ea0ff; } }
   * { box-sizing: border-box; }
+  [hidden] { display:none !important; }
   body { margin:0; background:var(--bg); color:var(--ink); font-family:"Sarabun","Noto Sans Thai",system-ui,sans-serif; font-size:15px; }
   header { padding:14px 16px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
   h1 { margin:0 0 10px; font-size:18px; }
   .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  .bar + .bar { margin-top:8px; }
+  .chk { display:inline-flex; gap:5px; align-items:center; font-size:14px; }
   select, input[type=text], input[type=number] { font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:6px 9px; }
   button, .btn { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:7px 13px; border-radius:8px; cursor:pointer; }
   button.pri, .btn.pri { background:var(--pri); border-color:var(--pri); color:#fff; }
   button:disabled { opacity:.5; cursor:default; }
   main { padding:16px; max-width:1200px; margin:0 auto; }
+  a { color:var(--pri); }
+  #camWrap { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:14px; margin-bottom:16px; }
+  @media (max-width:800px) { #camWrap { grid-template-columns:1fr; } }
+  .vid { position:relative; background:#000; border-radius:12px; overflow:hidden; line-height:0; }
+  .vid video { width:100%; display:block; }
+  .vid video.flip { transform:rotate(180deg); }
+  .vid canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+  #log { background:#0f1115; color:#d6dae1; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; min-height:220px; max-height:420px; overflow:auto; padding:8px 10px; border-radius:12px; white-space:pre-wrap; }
+  #log .ln.ok { color:#4ade80; } #log .ln.warn { color:#fbbf24; } #log .ln.bad { color:#f87171; }
   #drop { border:2px dashed var(--line); border-radius:12px; padding:22px; text-align:center; color:var(--mut); background:var(--card); }
   #drop.over { border-color:var(--pri); }
-  #list { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:14px; margin-top:16px; }
+  #list { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:14px; margin-top:16px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; gap:12px; }
   .card.err { border-color:var(--bad); }
   .card.done { border-color:var(--ok); opacity:.8; }
@@ -209,7 +315,10 @@ $selRound = (int)($_GET['round'] ?? ($rounds[0]['id'] ?? 0));
 </head>
 <body>
 <header>
-  <h1>สแกนกระดาษคำตอบสมรรถภาพทางกาย <a class="hint" href="admin_fitness_entry.php?round=<?= (int)$selRound ?>">← กรอกคะแนนรายคน</a></h1>
+  <h1>สแกนกระดาษคำตอบสมรรถภาพทางกาย
+    <a class="hint" href="admin_fitness_entry.php?round=<?= (int)$selRound ?>">← กรอกคะแนนรายคน</a>
+    <a class="hint" href="?action=sheet" target="_blank">🖨 พิมพ์กระดาษคำตอบ (A4 แนวนอน 3 แผ่น)</a>
+  </h1>
   <div class="bar">
     <label>รอบการทดสอบ
       <select id="round">
@@ -218,28 +327,33 @@ $selRound = (int)($_GET['round'] ?? ($rounds[0]['id'] ?? 0));
         <?php endforeach; ?>
       </select>
     </label>
-    <label>ไฟล์ที่สแกน
-      <select id="mode">
-        <option value="auto">อัตโนมัติ (แนวนอน = 3 แผ่น)</option>
-        <option value="1">แผ่นเดียวต่อรูป</option>
-        <option value="3">A4 แนวนอน 3 แผ่น</option>
-      </select>
-    </label>
-    <button class="pri" id="pick">เลือกรูป / ถ่ายภาพ</button>
-    <input id="file" type="file" accept="image/*" multiple hidden>
+    <button class="pri" id="pick">เลือกรูป / ไฟล์สแกน</button>
+    <input id="file" type="file" accept="image/*" capture="environment" multiple hidden>
     <button id="saveAll" disabled>บันทึกที่เลือกทั้งหมด</button>
     <span id="count" class="hint"></span>
   </div>
+  <div class="bar">
+    <select id="camSel" title="เลือกกล้อง"><option value="">กล้องเริ่มต้น</option></select>
+    <button class="pri" id="camBtn">📷 เปิดกล้อง (live)</button>
+    <label class="chk"><input type="checkbox" id="autoSave"> บันทึกอัตโนมัติเมื่ออ่านครบและพบรหัสในฐานข้อมูล</label>
+    <label class="chk"><input type="checkbox" id="relax"> รับแผ่นที่เว้นว่างบางช่อง</label>
+    <label class="chk"><input type="checkbox" id="flip"> กลับภาพกล้อง 180°</label>
+  </div>
 </header>
 <main>
-  <div id="drop">ลากรูปมาวางที่นี่ หรือกด “เลือกรูป / ถ่ายภาพ” · แนะนำสแกน 200 dpi ขึ้นไป พื้นหลังสะอาด เห็นสี่เหลี่ยมดำ 4 มุมครบ</div>
+  <section id="camWrap" hidden>
+    <div class="vid"><video id="cam" playsinline muted></video><canvas id="ov"></canvas></div>
+    <div id="log"></div>
+  </section>
+  <div id="drop">ลากรูปมาวางที่นี่ หรือกด “เลือกรูป / ไฟล์สแกน” · รูป A4 แนวนอน 3 แผ่นจะถูกแยกให้อัตโนมัติ · เห็นสี่เหลี่ยมดำมุมกระดาษครบทุกแผ่น</div>
   <div id="list"></div>
-  <p class="hint">ระบบอ่านค่าในเบราว์เซอร์ ไม่อัปโหลดรูปไปเซิร์ฟเวอร์ — ช่องที่ไฮไลต์สีส้มคือฝนไม่ชัด/ไม่ฝน/ฝนซ้อน กรุณาตรวจก่อนบันทึก</p>
+  <p class="hint">ระบบอ่านค่าในเบราว์เซอร์ ไม่อัปโหลดรูปไปเซิร์ฟเวอร์ — ช่องที่ไฮไลต์สีส้มคือฝนไม่ชัด/ไม่ฝน/ฝนซ้อน กรุณาตรวจก่อนบันทึก · โหมดกล้อง: วางกระดาษให้เห็นสี่เหลี่ยมดำครบ ระบบจะรอให้ค่านิ่ง 3 เฟรมแล้วเพิ่มเข้ารายการเอง (กล้อง 1080p ขึ้นไปจะแม่นที่สุด)</p>
 </main>
 
 <script>
-const LAYOUT = {"cols": [33.0, 39.0, 45.0, 51.0, 57.0, 63.0, 69.0, 75.0, 81.0, 87.0], "rows": [{"field": "id", "y": 48.9}, {"field": "id", "y": 56.7}, {"field": "id", "y": 64.5}, {"field": "id", "y": 72.3}, {"field": "id", "y": 80.1}, {"field": "pullups", "y": 92.9}, {"field": "pullups", "y": 100.7}, {"field": "pushups", "y": 113.5}, {"field": "pushups", "y": 121.3}, {"field": "situps", "y": 134.1}, {"field": "situps", "y": 141.9}, {"field": "run", "y": 154.7}, {"field": "run", "y": 162.5}, {"field": "run", "y": 171.8}, {"field": "run", "y": 179.6}], "D": 5.0, "marks": [[8.5, 8.5], [90.5, 8.5], [8.5, 201.5], [90.5, 201.5]], "slip": [99, 210]};
+const LAYOUT = <?= json_encode($jsLayout) ?>;
 const CSRF = <?= json_encode($csrf) ?>;
+const STABLE_FRAMES = 3;
 const $ = (s, el = document) => el.querySelector(s);
 
 /* ================= OMR core ================= */
@@ -263,29 +377,6 @@ function otsu(g) {
     const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) ** 2; if (v > best) { best = v; th = t; } }
   return th;
 }
-function findCornerMark(img, th, region, corner) {
-  const { g, w, h } = img, [x0, y0, x1, y1] = region.map(Math.round);
-  const rw = x1 - x0, rh = y1 - y0, seen = new Uint8Array(rw * rh);
-  const minS = 0.035 * w, maxS = 0.10 * w; let best = null;
-  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
-    const id = (y - y0) * rw + (x - x0);
-    if (seen[id] || g[y * w + x] >= th) continue;
-    let st = [x, y], area = 0, mnx = x, mxx = x, mny = y, mxy = y; seen[id] = 1;
-    while (st.length) {
-      const cy = st.pop(), cx = st.pop(); area++;
-      if (cx < mnx) mnx = cx; if (cx > mxx) mxx = cx; if (cy < mny) mny = cy; if (cy > mxy) mxy = cy;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = cx + dx, ny = cy + dy; if (nx < x0 || nx >= x1 || ny < y0 || ny >= y1) continue;
-        const nid = (ny - y0) * rw + (nx - x0); if (seen[nid] || g[ny * w + nx] >= th) continue; seen[nid] = 1; st.push(nx, ny);
-      }
-    }
-    const bw = mxx - mnx + 1, bh = mxy - mny + 1, fill = area / (bw * bh), asp = bw / bh;
-    if (bw < minS || bh < minS || bw > maxS || bh > maxS || fill < 0.8 || asp < 0.7 || asp > 1.43) continue;
-    const cx = (mnx + mxx) / 2, cy = (mny + mxy) / 2, dist = Math.hypot(cx - corner[0], cy - corner[1]);
-    if (!best || dist < best.dist) best = { x: cx, y: cy, dist };
-  }
-  return best;
-}
 function solveH(src, dst) {
   const A = [], b = [];
   for (let i = 0; i < 4; i++) { const [x, y] = src[i], [u, v] = dst[i];
@@ -298,18 +389,49 @@ function solveH(src, dst) {
 const proj = (H, x, y) => { const d = H[6] * x + H[7] * y + 1; return [(H[0] * x + H[1] * y + H[2]) / d, (H[3] * x + H[4] * y + H[5]) / d]; };
 const median = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; };
 
-function analyzeSlip(canvas) {
-  const img = toGray(canvas), { g, w, h } = img, th = otsu(g) * 0.85;
-  const fx = 0.40 * w, fy = 0.22 * h;
-  const found = [
-    findCornerMark(img, th, [0, 0, fx, fy], [0, 0]),
-    findCornerMark(img, th, [w - fx, 0, w, fy], [w, 0]),
-    findCornerMark(img, th, [0, h - fy, fx, h], [0, h]),
-    findCornerMark(img, th, [w - fx, h - fy, w, h], [w, h]),
-  ];
-  if (found.some(f => !f)) return { ok: false, error: 'ไม่พบสี่เหลี่ยมดำมุมกระดาษครบ 4 มุม' };
-  const H = solveH(LAYOUT.marks, found.map(f => [f.x, f.y]));
-  const rad = 1.6, rows = [];
+/* หาสี่เหลี่ยมดำทึบทั้งภาพ (เครื่องหมายมุมของทุกแผ่น) */
+function findSquares(img, th) {
+  const { g, w, h } = img, N = w * h, seen = new Uint8Array(N), stack = new Int32Array(N);
+  const maxS = Math.max(w, h) * 0.10, minS = Math.max(6, Math.min(w, h) * 0.012), out = [];
+  for (let i = 0; i < N; i++) {
+    if (seen[i] || g[i] >= th) continue;
+    let sp = 0, area = 0, mnx = 1e9, mxx = -1, mny = 1e9, mxy = -1;
+    stack[sp++] = i; seen[i] = 1;
+    while (sp) {
+      const p = stack[--sp], x = p % w, y = (p - x) / w; area++;
+      if (x < mnx) mnx = x; if (x > mxx) mxx = x; if (y < mny) mny = y; if (y > mxy) mxy = y;
+      if (x > 0 && !seen[p - 1] && g[p - 1] < th) { seen[p - 1] = 1; stack[sp++] = p - 1; }
+      if (x < w - 1 && !seen[p + 1] && g[p + 1] < th) { seen[p + 1] = 1; stack[sp++] = p + 1; }
+      if (y > 0 && !seen[p - w] && g[p - w] < th) { seen[p - w] = 1; stack[sp++] = p - w; }
+      if (y < h - 1 && !seen[p + w] && g[p + w] < th) { seen[p + w] = 1; stack[sp++] = p + w; }
+    }
+    const bw = mxx - mnx + 1, bh = mxy - mny + 1, fill = area / (bw * bh), asp = bw / bh;
+    if (bw < minS || bh < minS || bw > maxS || bh > maxS || fill < 0.8 || asp < 0.7 || asp > 1.43) continue;
+    out.push({ x: (mnx + mxx) / 2, y: (mny + mxy) / 2, s: (bw + bh) / 2 });
+  }
+  return out;
+}
+/* แยกแผ่น: 4 จุด = 1 แผ่น, 8 = 2 แผ่น, 12 = 3 แผ่น (เรียงซ้าย→ขวา) */
+function detectSlips(img) {
+  const th = otsu(img.g) * 0.85, sq = findSquares(img, th);
+  if (!sq.length) return { slips: [], count: 0 };
+  const med = median(sq.map(s => s.s)), keep = sq.filter(s => Math.abs(s.s - med) <= 0.3 * med), n = keep.length;
+  if (![4, 8, 12].includes(n)) return { slips: [], count: n, error: `พบสี่เหลี่ยมดำ ${n} จุด (ต้องครบ 4 / 8 / 12 จุด)` };
+  keep.sort((a, b) => a.x - b.x);
+  const slips = [];
+  for (let i = 0; i < n; i += 4) {
+    const grp = keep.slice(i, i + 4).sort((a, b) => a.y - b.y);
+    const top = grp.slice(0, 2).sort((a, b) => a.x - b.x), bot = grp.slice(2).sort((a, b) => a.x - b.x);
+    const f = [top[0], top[1], bot[0], bot[1]];
+    const wTop = Math.hypot(f[1].x - f[0].x, f[1].y - f[0].y), hLeft = Math.hypot(f[2].x - f[0].x, f[2].y - f[0].y), r = hLeft / wTop;
+    if (r < 1.8 || r > 3.1) return { slips: [], count: n, error: 'สัดส่วนมุมกระดาษไม่ตรง (กระดาษอาจหมุน 90° หรือเห็นไม่ครบ)' };
+    slips.push({ found: f, H: solveH(LAYOUT.marks, f.map(p => [p.x, p.y])) });
+  }
+  return { slips, count: n };
+}
+/* อ่านการฝนของ 1 แผ่นด้วย homography H */
+function readSlip(img, H) {
+  const { g, w, h } = img, rad = 1.6, rows = [];
   for (const row of LAYOUT.rows) {
     const vals = LAYOUT.cols.map(cx => {
       const [px, py] = proj(H, cx, row.y), [qx] = proj(H, cx + 1, row.y), s = Math.abs(qx - px), r = rad * s;
@@ -329,24 +451,36 @@ function analyzeSlip(canvas) {
     r.digit = r.marked.length ? r.ex.indexOf(Math.max(...r.ex)) : null;
     r.state = r.marked.length === 0 ? 'blank' : r.marked.length > 1 ? 'multi' : 'ok';
   }
-  return { ok: true, rows, H, found };
+  return { rows };
+}
+/* ภาพที่ครอปมาแล้ว (ต้องมีแผ่นเดียว) */
+function analyzeCanvas(canvas) {
+  const img = toGray(canvas), det = detectSlips(img);
+  if (!det.slips.length) return { ok: false, error: det.error || 'ไม่พบสี่เหลี่ยมดำมุมกระดาษ' };
+  if (det.slips.length > 1) return { ok: false, error: 'พบกระดาษมากกว่า 1 แผ่นในภาพเดียว' };
+  return { ok: true, ...readSlip(img, det.slips[0].H), H: det.slips[0].H };
 }
 
-function digitsOf(res, field) {
-  const rs = res.rows.filter(r => r.field === field);
-  return { d: rs.map(r => r.digit), bad: rs.some(r => r.state !== 'ok') };
-}
+const fi = rows => ({ d: rows.map(r => r.digit), full: rows.every(r => r.state === 'ok'), empty: rows.every(r => r.state === 'blank') });
+const numVal = x => ({ v: x.full ? String(x.d.reduce((a, d) => a * 10 + d, 0)) : '', bad: !x.full && !x.empty });
 function interpret(res) {
-  const id = digitsOf(res, 'id');
-  const num2 = f => { const x = digitsOf(res, f); return { v: x.d.some(v => v === null) ? '' : String(x.d[0] * 10 + x.d[1]), bad: x.bad }; };
-  const run = digitsOf(res, 'run');
-  const mm = run.d[0] === null || run.d[1] === null ? '' : String(run.d[0] * 10 + run.d[1]);
-  const ss = run.d[2] === null || run.d[3] === null ? '' : String(run.d[2] * 10 + run.d[3]);
+  const by = f => res.rows.filter(r => r.field === f), run = by('run'), idf = fi(by('id'));
   return {
-    id: { v: id.d.every(v => v !== null) ? id.d.join('') : '', bad: id.bad },
-    pullups: num2('pullups'), pushups: num2('pushups'), situps: num2('situps'),
-    mm: { v: mm, bad: run.bad }, ss: { v: ss, bad: run.bad },
+    id: { v: idf.full ? idf.d.join('') : '', bad: !idf.full },
+    pullups: numVal(fi(by('pullups'))),   // 2 หลัก
+    pushups: numVal(fi(by('pushups'))),   // 3 หลัก
+    situps: numVal(fi(by('situps'))),     // 3 หลัก
+    mm: numVal(fi(run.slice(0, 2))), ss: numVal(fi(run.slice(2, 4))),
   };
+}
+
+function cropSlip(src, f) {
+  const xs = f.map(p => p.x), ys = f.map(p => p.y), span = Math.max(...xs) - Math.min(...xs), m = 0.07 * span;
+  const x0 = Math.max(0, Math.floor(Math.min(...xs) - m)), y0 = Math.max(0, Math.floor(Math.min(...ys) - m));
+  const x1 = Math.min(src.width, Math.ceil(Math.max(...xs) + m)), y1 = Math.min(src.height, Math.ceil(Math.max(...ys) + m));
+  const c = document.createElement('canvas'); c.width = x1 - x0; c.height = y1 - y0;
+  c.getContext('2d').drawImage(src, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
+  return c;
 }
 
 function drawPreview(card) {
@@ -373,7 +507,7 @@ const list = $('#list');
 function fieldHTML(label, name, type = 'text') { return `<label>${label}</label><input type="${type}" name="${name}" inputmode="numeric" autocomplete="off">`; }
 function makeCard(canvas, label) {
   const el = document.createElement('div'); el.className = 'card';
-  el.innerHTML = `<div class="prev"><canvas></canvas><small class="hint">${label}</small></div>
+  el.innerHTML = `<div class="prev"><canvas></canvas><small class="hint"></small></div>
     <div class="fields">
       ${fieldHTML('รหัส 5 หลัก', 'id')}<div class="who"></div>
       ${fieldHTML('อายุ (ปี)', 'age', 'number')}<label>เพศ</label><select name="sex"><option value="M">ชาย</option><option value="F">หญิง</option></select>
@@ -382,6 +516,7 @@ function makeCard(canvas, label) {
       <div class="msg"></div>
       <div class="act"><label><input type="checkbox" name="sel" checked> บันทึก</label><button data-a="rot">หมุน 180°</button><button data-a="del">ลบ</button></div>
     </div>`;
+  $('small', el).textContent = label;
   const card = { id: ++uid, el, canvas, label, saved: false };
   el.addEventListener('input', e => { if (e.target.name === 'id') card.filledFor = null; el.querySelectorAll('input.w').forEach(i => i.classList.remove('w')); refreshWho(card); updateButtons(); });
   el.addEventListener('click', e => { const a = e.target.dataset.a; if (a === 'del') { el.remove(); cards.splice(cards.indexOf(card), 1); updateButtons(); }
@@ -390,8 +525,8 @@ function makeCard(canvas, label) {
   cards.push(card); list.appendChild(el); return card;
 }
 const inp = (card, n) => $(`[name=${n}]`, card.el);
-function runCard(card) {
-  card.res = analyzeSlip(card.canvas);
+async function runCard(card) {
+  card.res = analyzeCanvas(card.canvas);
   const msg = $('.msg', card.el);
   if (!card.res.ok) { card.el.classList.add('err'); msg.className = 'msg bad'; msg.textContent = card.res.error + ' — ลองหมุนภาพหรือสแกนใหม่'; $('[name=sel]', card.el).checked = false;
     const cv = $('canvas', card.el); cv.width = 260; cv.height = Math.round(card.canvas.height * 260 / card.canvas.width); cv.getContext('2d').drawImage(card.canvas, 0, 0, cv.width, cv.height); updateButtons(); return; }
@@ -399,12 +534,12 @@ function runCard(card) {
   const v = interpret(card.res);
   for (const [k, o] of Object.entries(v)) { const i = inp(card, k); i.value = o.v; i.classList.toggle('w', o.bad || o.v === ''); }
   if (+v.ss.v >= 60) inp(card, 'ss').classList.add('w');
-  drawPreview(card); refreshWho(card); updateButtons();
+  drawPreview(card); await refreshWho(card); updateButtons();
 }
 const whoCache = {};
 async function refreshWho(card) {
   const code = inp(card, 'id').value.trim(), who = $('.who', card.el), rid = $('#round').value, key = rid + ':' + code;
-  if (!/^\d{5}$/.test(code)) { who.className = 'who bad'; who.textContent = 'รหัสไม่ครบ 5 หลัก'; return; }
+  if (!/^\d{5}$/.test(code)) { who.className = 'who bad'; who.textContent = 'รหัสไม่ครบ 5 หลัก'; card.known = false; return; }
   if (!(key in whoCache)) { try { const j = await (await fetch(`?action=lookup&round=${rid}&codes=${code}`)).json(); whoCache[key] = j[code] || null; } catch (e) { whoCache[key] = null; } }
   const s = whoCache[key]; who.className = 'who ' + (s ? 'ok' : 'bad');
   who.textContent = s ? `${s.name}${s.prev ? ' · มีผลเดิมในรอบนี้ (จะถูกทับ)' : ''}` : 'ไม่พบรหัสนี้ในฐานข้อมูล';
@@ -415,15 +550,13 @@ async function refreshWho(card) {
 function updateButtons() { const n = cards.filter(c => !c.saved).length; $('#saveAll').disabled = !n; $('#count').textContent = cards.length ? `${cards.length} แผ่น` : ''; }
 
 async function loadFile(file) {
-  const bmp = await createImageBitmap(file), mode = $('#mode').value;
-  const full = document.createElement('canvas'), sc = Math.min(1, 3600 / Math.max(bmp.width, bmp.height));
-  full.width = Math.round(bmp.width * sc); full.height = Math.round(bmp.height * sc); full.getContext('2d').drawImage(bmp, 0, 0, full.width, full.height);
-  const parts = mode === '3' || (mode === 'auto' && full.width / full.height > 1.3) ? 3 : 1;
-  for (let p = 0; p < parts; p++) {
-    const c = document.createElement('canvas'), pw = Math.round(full.width / parts); c.width = pw; c.height = full.height;
-    c.getContext('2d').drawImage(full, p * pw, 0, pw, full.height, 0, 0, pw, full.height);
-    runCard(makeCard(c, parts > 1 ? `${file.name} (แผ่น ${p + 1}/3)` : file.name));
-  }
+  const bmp = await createImageBitmap(file), sc = Math.min(1, 3600 / Math.max(bmp.width, bmp.height));
+  const full = document.createElement('canvas'); full.width = Math.round(bmp.width * sc); full.height = Math.round(bmp.height * sc);
+  full.getContext('2d').drawImage(bmp, 0, 0, full.width, full.height);
+  const det = detectSlips(toGray(full));
+  if (!det.slips.length) { const c = makeCard(full, file.name); c.res = null; await runCard(c); if (det.error) { $('.msg', c.el).textContent = det.error + ' — ลองหมุนภาพหรือสแกนใหม่'; } return; }
+  const n = det.slips.length;
+  for (let i = 0; i < n; i++) await runCard(makeCard(cropSlip(full, det.slips[i].found), n > 1 ? `${file.name} (แผ่น ${i + 1}/${n})` : file.name));
 }
 async function handleFiles(files) { for (const f of files) { try { await loadFile(f); } catch (e) { alert('เปิดไฟล์ไม่ได้: ' + f.name); } } }
 
@@ -435,23 +568,152 @@ const drop = $('#drop');
 ['dragleave', 'drop'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', e => handleFiles([...e.dataTransfer.files]));
 
+async function saveCards(todo) {
+  const items = todo.map((c, i) => { const mm = inp(c, 'mm').value, ss = inp(c, 'ss').value, n = k => inp(c, k).value === '' ? null : +inp(c, k).value;
+    return { index: i, code: inp(c, 'id').value.trim(), age: n('age'), sex: inp(c, 'sex').value, pullups: n('pullups'), pushups: n('pushups'), situps: n('situps'), run_sec: mm === '' || ss === '' ? null : +mm * 60 + +ss }; });
+  const r = await fetch('?action=save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF }, body: JSON.stringify({ round_id: +$('#round').value, items }) });
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || 'ผิดพลาด');
+  return j.results.map(res => {
+    const c = todo[res.index], m = $('.msg', c.el);
+    if (res.ok) { c.saved = true; c.el.classList.add('done'); m.className = 'msg ok'; m.textContent = '✔ บันทึกแล้ว · คะแนนรวม ' + res.total; c.el.querySelectorAll('input,button,select').forEach(i => i.disabled = true); }
+    else { c.el.classList.add('err'); m.className = 'msg bad'; m.textContent = '✖ ' + res.error; }
+    return { card: c, code: items[res.index].code, ...res };
+  });
+}
 $('#saveAll').onclick = async () => {
   const todo = cards.filter(c => !c.saved && c.res && c.res.ok && $('[name=sel]', c.el).checked);
   if (!todo.length) return;
   const codes = todo.map(c => inp(c, 'id').value.trim()), dup = codes.filter((c, i) => codes.indexOf(c) !== i);
   if (dup.length && !confirm('มีรหัสซ้ำในชุดนี้: ' + [...new Set(dup)].join(', ') + '\nรายการหลังจะทับรายการแรก ต้องการบันทึกต่อหรือไม่?')) return;
-  const items = todo.map((c, i) => { const mm = inp(c, 'mm').value, ss = inp(c, 'ss').value, n = k => inp(c, k).value === '' ? null : +inp(c, k).value;
-    return { index: i, code: inp(c, 'id').value.trim(), age: n('age'), sex: inp(c, 'sex').value, pullups: n('pullups'), pushups: n('pushups'), situps: n('situps'), run_sec: mm === '' || ss === '' ? null : +mm * 60 + +ss }; });
   $('#saveAll').disabled = true;
-  try {
-    const r = await fetch('?action=save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF }, body: JSON.stringify({ round_id: +$('#round').value, items }) });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'ผิดพลาด');
-    j.results.forEach(res => { const c = todo[res.index], m = $('.msg', c.el);
-      if (res.ok) { c.saved = true; c.el.classList.add('done'); m.className = 'msg ok'; m.textContent = '✔ บันทึกแล้ว · คะแนนรวม ' + res.total; c.el.querySelectorAll('input,button,select').forEach(i => i.disabled = true); }
-      else { c.el.classList.add('err'); m.className = 'msg bad'; m.textContent = '✖ ' + res.error; } });
-  } catch (e) { alert(e.message); }
+  try { await saveCards(todo); } catch (e) { alert(e.message); }
   updateButtons();
 };
+
+/* ================= กล้องสด + log ================= */
+const live = { stream: null, timer: null, slots: [], accepted: {}, lastErr: '' };
+const cap = document.createElement('canvas');
+const logEl = $('#log');
+function log(msg, cls = '') {
+  const d = document.createElement('div'); d.className = 'ln ' + cls;
+  d.textContent = new Date().toLocaleTimeString('th-TH', { hour12: false }) + '  ' + msg;
+  logEl.appendChild(d); while (logEl.childNodes.length > 300) logEl.removeChild(logEl.firstChild);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+const FIELD_NAMES = { id: 'รหัส', pullups: 'ดึงข้อ', pushups: 'ดันพื้น', situps: 'ลุกนั่ง', mm: 'วิ่ง(นาที)', ss: 'วิ่ง(วินาที)' };
+const pad2 = s => s === '' ? '--' : String(s).padStart(2, '0');
+const summary = v => `${v.id.v || '?????'} · ดึงข้อ ${v.pullups.v || '-'} · ดันพื้น ${v.pushups.v || '-'} · ลุกนั่ง ${v.situps.v || '-'} · วิ่ง ${pad2(v.mm.v)}:${pad2(v.ss.v)}`;
+
+async function startCam() {
+  try {
+    const dev = $('#camSel').value;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false,
+      video: Object.assign({ width: { ideal: 1920 }, height: { ideal: 1080 } }, dev ? { deviceId: { exact: dev } } : { facingMode: 'environment' }) });
+    live.stream = stream; live.slots = []; live.lastErr = '';
+    const v = $('#cam'); v.srcObject = stream; await v.play();
+    $('#camWrap').hidden = false; $('#camBtn').textContent = '⏹ ปิดกล้อง';
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput'), sel = $('#camSel'), cur = stream.getVideoTracks()[0].getSettings().deviceId;
+    sel.innerHTML = ''; devs.forEach((d, i) => { const o = document.createElement('option'); o.value = d.deviceId; o.textContent = d.label || ('กล้อง ' + (i + 1)); sel.appendChild(o); });
+    if (cur) sel.value = cur;
+    const st = stream.getVideoTracks()[0].getSettings();
+    log(`เปิดกล้องแล้ว ${st.width || '?'}×${st.height || '?'} — วางกระดาษให้เห็นสี่เหลี่ยมดำมุมครบ`);
+    tick();
+  } catch (e) { log('เปิดกล้องไม่ได้: ' + e.message + ' (ต้องเปิดหน้านี้ผ่าน https และอนุญาตกล้อง)', 'bad'); }
+}
+function stopCam() {
+  clearTimeout(live.timer);
+  if (live.stream) live.stream.getTracks().forEach(t => t.stop());
+  live.stream = null; $('#cam').srcObject = null; $('#camBtn').textContent = '📷 เปิดกล้อง (live)'; log('ปิดกล้อง');
+}
+$('#camBtn').onclick = () => live.stream ? stopCam() : startCam();
+$('#camSel').onchange = () => { if (live.stream) { stopCam(); startCam(); } };
+$('#flip').onchange = e => $('#cam').classList.toggle('flip', e.target.checked);
+
+async function tick() {
+  if (!live.stream) return;
+  try {
+    const v = $('#cam');
+    if (v.videoWidth) {
+      const sc = Math.min(1, 1600 / v.videoWidth), W = Math.round(v.videoWidth * sc), H = Math.round(v.videoHeight * sc);
+      cap.width = W; cap.height = H;
+      const cx = cap.getContext('2d', { willReadFrequently: true });
+      if ($('#flip').checked) { cx.translate(W, H); cx.rotate(Math.PI); }
+      cx.drawImage(v, 0, 0, W, H); cx.setTransform(1, 0, 0, 1, 0, 0);
+      const img = toGray(cap);
+      processLive(img, detectSlips(img));
+    }
+  } catch (e) { log('ผิดพลาด: ' + e.message, 'bad'); }
+  if (live.stream) live.timer = setTimeout(tick, 120);
+}
+
+function processLive(img, det) {
+  const ov = $('#ov'); ov.width = cap.width; ov.height = cap.height;
+  const o = ov.getContext('2d'); o.clearRect(0, 0, ov.width, ov.height);
+  o.lineWidth = Math.max(3, cap.width / 400); o.font = `bold ${Math.round(cap.width / 42)}px sans-serif`;
+  if (det.error) { if (det.error !== live.lastErr) { live.lastErr = det.error; log(det.error, 'warn'); } } else live.lastErr = '';
+  const relaxed = $('#relax').checked, now = Date.now(), seen = new Set();
+
+  det.slips.forEach((s, i) => {
+    seen.add(i);
+    const slot = live.slots[i] || (live.slots[i] = { sig: '', n: 0, miss: 0, done: false, doneSig: '', alt: 0, altSig: '', key: '', lastT: 0 });
+    slot.miss = 0;
+    const v = interpret(readSlip(img, s.H)), label = 'แผ่น ' + (i + 1);
+    const probs = [];
+    for (const k in FIELD_NAMES) { const f = v[k]; if (f.bad) probs.push(FIELD_NAMES[k]); else if (f.v === '' && (k === 'id' || !relaxed)) probs.push(FIELD_NAMES[k] + ' (ว่าง)'); }
+    if (v.ss.v !== '' && +v.ss.v >= 60) probs.push('วินาที ≥ 60');
+    const sig = JSON.stringify([v.id.v, v.pullups.v, v.pushups.v, v.situps.v, v.mm.v, v.ss.v]);
+    let color = '#f59e0b', tag = '';
+
+    if (slot.done) {
+      color = '#16a34a'; tag = ' ✔';
+      if (!probs.length && sig !== slot.doneSig) { // เปลี่ยนกระดาษแผ่นใหม่ในตำแหน่งเดิมโดยไม่ได้ยกออก
+        slot.alt = slot.altSig === sig ? slot.alt + 1 : 1; slot.altSig = sig;
+        if (slot.alt >= STABLE_FRAMES) { slot.done = false; slot.sig = ''; slot.n = 0; slot.alt = 0; }
+      } else slot.alt = 0;
+    }
+    if (!slot.done) {
+      if (probs.length) {
+        slot.n = 0; slot.sig = ''; color = '#dc2626';
+        const key = 'p:' + probs.join(',');
+        if (key !== slot.key) { slot.key = key; log(`${label}: อ่านไม่ครบ → ${probs.join(', ')}`, 'warn'); }
+      } else {
+        if (sig === slot.sig) slot.n++; else { slot.sig = sig; slot.n = 1; }
+        tag = ` ${slot.n}/${STABLE_FRAMES}`;
+        if (slot.n === 1 && now - slot.lastT > 1200) { slot.lastT = now; slot.key = ''; log(`${label}: ${summary(v)} (กำลังยืนยัน)`); }
+        if (slot.n >= STABLE_FRAMES) { slot.done = true; slot.doneSig = sig; slot.alt = 0; slot.key = ''; color = '#16a34a'; tag = ' ✔'; acceptLive(i, s.found, v, sig); }
+      }
+    }
+    const f = s.found; o.strokeStyle = color; o.fillStyle = color;
+    o.beginPath(); o.moveTo(f[0].x, f[0].y); o.lineTo(f[1].x, f[1].y); o.lineTo(f[3].x, f[3].y); o.lineTo(f[2].x, f[2].y); o.closePath(); o.stroke();
+    o.fillText(`${label} ${v.id.v || '?????'}${tag}`, f[0].x, Math.max(cap.width / 40, f[0].y - 8));
+  });
+
+  live.slots.forEach((slot, i) => {
+    if (!slot || seen.has(i)) return;
+    if (++slot.miss >= 6) { if (slot.done) log(`แผ่น ${i + 1}: นำออกจากกรอบแล้ว`); live.slots[i] = null; }
+  });
+}
+
+async function acceptLive(i, found, v, sig) {
+  const code = v.id.v, prevSig = live.accepted[code], label = 'แผ่น ' + (i + 1);
+  if (prevSig === sig) { log(`${label}: ${code} ซ้ำกับที่อ่านไปแล้ว (ข้าม)`, 'warn'); return; }
+  const crop = cropSlip(cap, found); // ครอปทันที ก่อนเฟรมถัดไปเขียนทับ
+  live.accepted[code] = sig;
+  const card = makeCard(crop, `กล้อง · ${label}`);
+  await runCard(card);
+  if (!card.res || !card.res.ok) { log(`${label}: ${code} อ่านซ้ำจากภาพที่ครอปไม่สำเร็จ — ตรวจในรายการ`, 'bad'); return; }
+  const s = whoCache[$('#round').value + ':' + code];
+  log(`✔ ${summary(v)} → ${s ? s.name : 'ไม่พบรหัสนี้ในฐานข้อมูล'}`, s ? 'ok' : 'bad');
+  if (prevSig) { log(`${code}: อ่านซ้ำแต่ค่าต่างจากเดิม — ไม่บันทึกอัตโนมัติ กรุณาตรวจรายการ`, 'warn'); return; }
+  if ($('#autoSave').checked) {
+    if (!card.known) return;
+    try {
+      const r = (await saveCards([card]))[0];
+      log(r.ok ? `💾 บันทึก ${code} แล้ว · คะแนนรวม ${r.total}` : `✖ บันทึก ${code} ไม่สำเร็จ: ${r.error}`, r.ok ? 'ok' : 'bad');
+    } catch (e) { log(`✖ บันทึก ${code} ไม่สำเร็จ: ${e.message}`, 'bad'); }
+    updateButtons();
+  }
+}
 </script>
 </body>
 </html>
