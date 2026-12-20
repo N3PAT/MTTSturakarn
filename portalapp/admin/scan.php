@@ -1,154 +1,169 @@
 <?php
-declare(strict_types=1);
 /**
- * scan.php — หน้าสแกนกระดาษคำตอบ OMR สมรรถภาพทางกาย (MTTS)
- *
- * วิธีใช้: วางไฟล์นี้ในโฟลเดอร์เดียวกับระบบเดิม แล้วเปิดด้วยบัญชีผู้ดูแล (session admin_id)
- *  - อัปโหลดรูป/ไฟล์สแกน หรือถ่ายจากกล้อง (รองรับทั้งแผ่นที่ตัดแล้ว และกระดาษ A4 ทั้งหน้า 3 แผ่น)
- *  - ระบบอ่านรหัส 5 หลัก + ดึงข้อ/ดันพื้น/ลุกนั่ง/วิ่ง ในเบราว์เซอร์ แล้วให้ตรวจ/แก้ไขก่อนบันทึก
- *  - บันทึกลงตาราง fitness_results (รอบที่เลือกจาก fitness_rounds)
- *
- * การคิดคะแนน: ถ้ามีไฟล์ fitness_score.php ที่นิยามฟังก์ชัน
- *   fitness_calc_scores(?int $age, ?int $pullups, ?int $pushups, ?int $situps, ?int $run_sec): array
- *   ที่คืนค่า [score_pullup, score_pushup, score_situp, score_run] ระบบจะคำนวณและบันทึกคะแนนให้
- *   ถ้าไม่มี จะบันทึกเฉพาะค่าดิบ (ครั้ง/วินาที) และไม่แตะคอลัมน์คะแนน
+ * scan.php — หน้าสแกนกระดาษคำตอบ OMR สมรรถภาพทางกาย (MTTS)  · วางไว้โฟลเดอร์ admin/ ข้าง admin_fitness_entry.php
+ *  - อัปโหลดรูป/ไฟล์สแกน หรือถ่ายจากกล้อง (รองรับแผ่นที่ตัดแล้ว และ A4 แนวนอนทั้งหน้า 3 แผ่น)
+ *  - อ่านรหัส 5 หลัก + ดึงข้อ/ดันพื้น/ลุกนั่ง/วิ่ง ในเบราว์เซอร์ ให้ตรวจ/แก้ไขก่อนบันทึก
+ *  - บันทึกลง fitness_results ตารางเดียวกับ admin_fitness_entry.php และคิดคะแนนใหม่ฝั่งเซิร์ฟเวอร์ตาม fitness_standards.php
+ * ไฟล์ที่ต้องมี: db.php, fitness_standards.php
  */
+date_default_timezone_set('Asia/Bangkok');
+session_start();
+ini_set('display_errors', 0);
+error_reporting(E_ALL);
 
-// ---------- 1) เชื่อมระบบเดิม / ตั้งค่าฐานข้อมูล ----------
-// ถ้าระบบเดิมมี config ที่สร้างตัวแปร $pdo และจัดการ session อยู่แล้ว ให้ตั้งชื่อไฟล์ตรงนี้
-$bootstrap = __DIR__ . '/config.php';
-if (is_file($bootstrap)) {
-    require_once $bootstrap;
-}
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
-if (!isset($pdo) || !($pdo instanceof PDO)) {
-    $DB = ['host' => 'localhost', 'name' => 'mtts', 'user' => 'root', 'pass' => ''];   // <-- แก้ให้ตรงกับเซิร์ฟเวอร์
-    $pdo = new PDO(
-        "mysql:host={$DB['host']};dbname={$DB['name']};charset=utf8mb4",
-        $DB['user'],
-        $DB['pass'],
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
-    );
-}
-if (is_file(__DIR__ . '/fitness_score.php')) {
-    require_once __DIR__ . '/fitness_score.php';
-}
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/fitness_standards.php';
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
-// ---------- 2) สิทธิ์ผู้ใช้ + CSRF ----------
-if (empty($_SESSION['admin_id'])) {
-    http_response_code(403);
-    exit('ต้องเข้าสู่ระบบผู้ดูแลก่อนใช้งานหน้านี้');
-}
-if (empty($_SESSION['csrf_token'])) {
-    $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
-}
-$csrf = (string)$_SESSION['csrf_token'];
+const ADMIN_LOGIN_URL = 'admin_login.php';
+const ADMIN_SESSION_KEYS = ['admin_id', 'admin_username', 'admin_user', 'admin', 'admin_logged_in', 'is_admin'];
 
-function json_out($data, int $code = 200): void
+function admin_identity(): ?string
 {
-    http_response_code($code);
+    foreach (ADMIN_SESSION_KEYS as $k) {
+        if (!empty($_SESSION[$k])) {
+            $v = $_SESSION[$k];
+            return (is_scalar($v) && $v !== true) ? substr((string)$v, 0, 50) : 'admin';
+        }
+    }
+    return null;
+}
+if (admin_identity() === null) { header('Location: ' . ADMIN_LOGIN_URL); exit(); }
+if (empty($_SESSION['csrf_token'])) { $_SESSION['csrf_token'] = bin2hex(random_bytes(32)); }
+$csrf = (string)$_SESSION['csrf_token'];
+$conn->set_charset('utf8mb4');
+
+function h($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
+function cut(string $s, int $n): string { return function_exists('mb_substr') ? mb_substr($s, 0, $n, 'UTF-8') : substr($s, 0, $n); }
+function fit_int($v, int $min, int $max): ?int
+{
+    if ($v === null || $v === '' || !is_numeric($v)) return null;
+    $n = (int)round((float)$v);
+    return ($n < $min || $n > $max) ? null : $n;
+}
+function json_out(array $d, int $http = 200): void
+{
+    while (ob_get_level()) { ob_end_clean(); }
+    http_response_code($http);
     header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($data, JSON_UNESCAPED_UNICODE);
+    header('Cache-Control: no-store');
+    echo json_encode($d, JSON_UNESCAPED_UNICODE);
     exit;
 }
 
-// ---------- 3) API ----------
 $action = $_GET['action'] ?? '';
 
-if ($action === 'lookup') {              // ค้นชื่อจากรหัสนักเรียน 5 หลัก
+/* ---------- ค้นชื่อ/อายุ/ผลเดิมจากรหัสนักเรียน ---------- */
+if ($action === 'lookup') {
+    $rid = (int)($_GET['round'] ?? 0);
     $codes = array_values(array_unique(array_filter(
         explode(',', (string)($_GET['codes'] ?? '')),
         fn($c) => preg_match('/^\d{5}$/', $c) === 1
     )));
     $out = [];
     if ($codes) {
-        $in = implode(',', array_fill(0, count($codes), '?'));
-        $st = $pdo->prepare("SELECT student_code, prefix, first_name, last_name, platoon, company, age
-                             FROM students WHERE student_code IN ($in)");
-        $st->execute($codes);
-        foreach ($st as $r) {
-            $out[$r['student_code']] = [
-                'name'    => trim(($r['prefix'] ?? '') . ' ' . ($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? '')),
-                'platoon' => $r['platoon'],
-                'company' => $r['company'],
-                'age'     => $r['age'],
-            ];
+        try {
+            $in = implode(',', array_fill(0, count($codes), '?'));
+            $st = $conn->prepare("SELECT s.student_code, s.prefix, s.first_name, s.last_name, s.gender, s.age AS s_age,
+                                         r.age AS r_age, r.pullups, r.pushups, r.situps, r.run_sec
+                                    FROM students s
+                                    LEFT JOIN fitness_results r ON r.round_id = ? AND r.student_code = s.student_code
+                                   WHERE s.student_code IN ($in)");
+            $st->bind_param('i' . str_repeat('s', count($codes)), $rid, ...$codes);
+            $st->execute();
+            $rs = $st->get_result();
+            while ($r = $rs->fetch_assoc()) {
+                $g = strtolower(trim((string)($r['gender'] ?? '')));
+                $out[$r['student_code']] = [
+                    'name' => trim(($r['prefix'] ?? '') . ' ' . ($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? '')),
+                    'age'  => $r['r_age'] ?? $r['s_age'],
+                    'sex'  => in_array($g, ['f', 'female', 'หญิง'], true) ? 'F' : 'M',
+                    'prev' => ($r['pullups'] !== null || $r['pushups'] !== null || $r['situps'] !== null || $r['run_sec'] !== null),
+                ];
+            }
+            $st->close();
+        } catch (Throwable $e) {
+            error_log('scan lookup: ' . $e->getMessage());
         }
     }
     json_out($out);
 }
 
+/* ---------- บันทึกผล (หลายคน) ---------- */
 if ($action === 'save' && $_SERVER['REQUEST_METHOD'] === 'POST') {
-    if (!hash_equals($csrf, (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
-        json_out(['error' => 'CSRF token ไม่ถูกต้อง'], 419);
-    }
     $body = json_decode((string)file_get_contents('php://input'), true);
-    $roundId = (int)($body['round_id'] ?? 0);
-    $items = $body['items'] ?? [];
-    $chk = $pdo->prepare('SELECT id FROM fitness_rounds WHERE id = ?');
-    $chk->execute([$roundId]);
-    if (!$chk->fetch()) {
-        json_out(['error' => 'ไม่พบรอบการทดสอบที่เลือก'], 422);
+    if (!is_array($body)) json_out(['error' => 'รูปแบบข้อมูลไม่ถูกต้อง'], 400);
+    if (!hash_equals($csrf, (string)($_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''))) {
+        json_out(['error' => 'เซสชันไม่ถูกต้อง กรุณารีเฟรชหน้าแล้วลองใหม่'], 403);
     }
+    $rid = (int)($body['round_id'] ?? 0);
+    $st = $conn->prepare('SELECT id FROM fitness_rounds WHERE id = ? LIMIT 1');
+    $st->bind_param('i', $rid); $st->execute();
+    $okRound = (bool)$st->get_result()->fetch_assoc(); $st->close();
+    if (!$okRound) json_out(['error' => 'ไม่พบรอบการทดสอบที่เลือก'], 404);
 
-    $getStu = $pdo->prepare('SELECT student_code, prefix, first_name, last_name, platoon, company, age
-                             FROM students WHERE student_code = ?');
-    $canScore = function_exists('fitness_calc_scores');
     $results = [];
-
-    foreach ($items as $i => $it) {
-        $code = (string)($it['code'] ?? '');
+    foreach (($body['items'] ?? []) as $i => $it) {
         $res = ['index' => $it['index'] ?? $i, 'ok' => false];
         try {
+            $code = (string)($it['code'] ?? '');
             if (!preg_match('/^\d{5}$/', $code)) throw new RuntimeException('รหัสต้องเป็นตัวเลข 5 หลัก');
-            $getStu->execute([$code]);
-            $s = $getStu->fetch();
+
+            $st = $conn->prepare('SELECT prefix, first_name, last_name, platoon, company FROM students WHERE student_code = ? LIMIT 1');
+            $st->bind_param('s', $code); $st->execute();
+            $s = $st->get_result()->fetch_assoc(); $st->close();
             if (!$s) throw new RuntimeException('ไม่พบรหัส ' . $code . ' ในฐานข้อมูลนักเรียน');
 
-            $num = function ($v, int $max) {
-                if ($v === null || $v === '') return null;
-                if (!is_numeric($v) || (int)$v < 0 || (int)$v > $max) throw new RuntimeException('ค่าตัวเลขไม่อยู่ในช่วงที่ถูกต้อง');
-                return (int)$v;
-            };
-            $pull = $num($it['pullups'] ?? null, 200);
-            $push = $num($it['pushups'] ?? null, 500);
-            $sit  = $num($it['situps'] ?? null, 500);
-            $run  = $num($it['run_sec'] ?? null, 7200);
+            $age = fit_int($it['age'] ?? null, 10, 70);
+            if ($age === null) throw new RuntimeException('กรุณาระบุอายุ (10–70 ปี)');
+            $sex = (($it['sex'] ?? '') === 'F') ? 'F' : 'M';
+            $pu = fit_int($it['pullups'] ?? null, 0, 999);
+            $pp = fit_int($it['pushups'] ?? null, 0, 999);
+            $si = fit_int($it['situps'] ?? null, 0, 999);
+            $run = fit_int($it['run_sec'] ?? null, 1, 7200);
+            if ($pu === null && $pp === null && $si === null && $run === null) throw new RuntimeException('ไม่มีผลทดสอบให้บันทึก');
 
-            $age = ($s['age'] !== null && $s['age'] !== '') ? (int)$s['age'] : null;
-            $name = trim(($s['prefix'] ?? '') . ' ' . ($s['first_name'] ?? '') . ' ' . ($s['last_name'] ?? ''));
-            $pl = is_numeric($s['platoon']) ? (int)$s['platoon'] : null;
-            $co = is_numeric($s['company']) ? (int)$s['company'] : null;
+            $sc = [fit_score_reps('pull', $pu, $age, $sex), fit_score_reps('push', $pp, $age, $sex),
+                   fit_score_reps('sit', $si, $age, $sex), fit_score_run($run, $age, $sex)];
+            $total = array_sum($sc);
+            $status = 'tested';
 
-            $cols = ['round_id', 'student_code', 'full_name', 'platoon', 'company', 'age',
-                     'pullups', 'pushups', 'situps', 'run_sec', 'status'];
-            $vals = [$roundId, $code, $name, $pl, $co, $age, $pull, $push, $sit, $run, 'tested'];
-            $upd = ['full_name', 'platoon', 'company', 'age', 'pullups', 'pushups', 'situps', 'run_sec', 'status'];
+            $st = $conn->prepare('SELECT id FROM fitness_results WHERE round_id = ? AND student_code = ? LIMIT 1');
+            $st->bind_param('is', $rid, $code); $st->execute();
+            $ex = $st->get_result()->fetch_assoc(); $st->close();
 
-            if ($canScore) {
-                $sc = fitness_calc_scores($age, $pull, $push, $sit, $run);
-                $cols = array_merge($cols, ['score_pullup', 'score_pushup', 'score_situp', 'score_run', 'total_score']);
-                $vals = array_merge($vals, [(int)$sc[0], (int)$sc[1], (int)$sc[2], (int)$sc[3], (int)array_sum($sc)]);
-                $upd = array_merge($upd, ['score_pullup', 'score_pushup', 'score_situp', 'score_run', 'total_score']);
+            if ($ex) {
+                $id = (int)$ex['id'];
+                $st = $conn->prepare('UPDATE fitness_results SET age=?, pullups=?, pushups=?, situps=?, run_sec=?,
+                                      score_pullup=?, score_pushup=?, score_situp=?, score_run=?, total_score=?, status=? WHERE id=?');
+                $st->bind_param('iiiiiiiiiisi', $age, $pu, $pp, $si, $run, $sc[0], $sc[1], $sc[2], $sc[3], $total, $status, $id);
+            } else {
+                $name = cut(trim(($s['prefix'] ?? '') . ' ' . ($s['first_name'] ?? '') . ' ' . ($s['last_name'] ?? '')), 150);
+                $plt = fit_int($s['platoon'] ?? null, 1, 99);
+                $com = fit_int($s['company'] ?? null, 1, 99);
+                $st = $conn->prepare('INSERT INTO fitness_results (round_id, student_code, full_name, platoon, company, age, pullups, pushups, situps, run_sec,
+                                      score_pullup, score_pushup, score_situp, score_run, total_score, status)
+                                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+                $st->bind_param('iss' . str_repeat('i', 12) . 's', $rid, $code, $name, $plt, $com, $age, $pu, $pp, $si, $run,
+                                $sc[0], $sc[1], $sc[2], $sc[3], $total, $status);
             }
-            $sql = 'INSERT INTO fitness_results (' . implode(',', $cols) . ') VALUES (' .
-                   implode(',', array_fill(0, count($cols), '?')) . ') ON DUPLICATE KEY UPDATE ' .
-                   implode(',', array_map(fn($c) => "$c = VALUES($c)", $upd));
-            $pdo->prepare($sql)->execute($vals);
+            $st->execute(); $st->close();
             $res['ok'] = true;
-            $res['name'] = $name;
+            $res['total'] = $total;
         } catch (Throwable $e) {
             $res['error'] = $e instanceof RuntimeException ? $e->getMessage() : 'บันทึกไม่สำเร็จ';
+            if (!($e instanceof RuntimeException)) error_log('scan save: ' . $e->getMessage());
         }
         $results[] = $res;
     }
-    json_out(['results' => $results, 'scored' => $canScore]);
+    json_out(['results' => $results]);
 }
 
-// ---------- 4) หน้าเว็บ ----------
-$rounds = $pdo->query('SELECT id, round_no, title, test_date FROM fitness_rounds ORDER BY round_no DESC')->fetchAll();
+/* ---------- หน้าเว็บ ---------- */
+$rounds = [];
+$rs = $conn->query('SELECT id, round_no, title, test_date FROM fitness_rounds ORDER BY round_no DESC');
+while ($r = $rs->fetch_assoc()) { $rounds[] = $r; }
+$selRound = (int)($_GET['round'] ?? ($rounds[0]['id'] ?? 0));
 ?>
 <!doctype html>
 <html lang="th">
@@ -179,8 +194,8 @@ $rounds = $pdo->query('SELECT id, round_no, title, test_date FROM fitness_rounds
   .prev canvas { width:130px; border:1px solid var(--line); border-radius:6px; display:block; }
   .fields { flex:1; min-width:0; display:grid; grid-template-columns:auto 1fr; gap:6px 8px; align-items:center; }
   .fields label { color:var(--mut); font-size:13px; }
-  .fields input[type=text], .fields input[type=number] { width:100%; }
-  .fields input.w { border-color:var(--warn); background:color-mix(in srgb, var(--warn) 12%, var(--bg)); }
+  .fields input[type=text], .fields input[type=number], .fields select { width:100%; }
+  .fields input.w, .fields select.w { border-color:var(--warn); background:color-mix(in srgb, var(--warn) 12%, var(--bg)); }
   .run { display:flex; gap:6px; align-items:center; }
   .run input { width:64px !important; }
   .who { grid-column:1/-1; font-size:13px; min-height:18px; }
@@ -194,12 +209,12 @@ $rounds = $pdo->query('SELECT id, round_no, title, test_date FROM fitness_rounds
 </head>
 <body>
 <header>
-  <h1>สแกนกระดาษคำตอบสมรรถภาพทางกาย</h1>
+  <h1>สแกนกระดาษคำตอบสมรรถภาพทางกาย <a class="hint" href="admin_fitness_entry.php?round=<?= (int)$selRound ?>">← กรอกคะแนนรายคน</a></h1>
   <div class="bar">
     <label>รอบการทดสอบ
       <select id="round">
         <?php foreach ($rounds as $r): ?>
-          <option value="<?= (int)$r['id'] ?>">ครั้งที่ <?= (int)$r['round_no'] ?><?= $r['test_date'] ? ' · ' . htmlspecialchars((string)$r['test_date']) : '' ?><?= $r['title'] ? ' · ' . htmlspecialchars((string)$r['title']) : '' ?></option>
+          <option value="<?= (int)$r['id'] ?>"<?= (int)$r['id'] === $selRound ? ' selected' : '' ?>>ครั้งที่ <?= (int)$r['round_no'] ?><?= $r['test_date'] ? ' · ' . h($r['test_date']) : '' ?><?= $r['title'] ? ' · ' . h($r['title']) : '' ?></option>
         <?php endforeach; ?>
       </select>
     </label>
@@ -361,13 +376,14 @@ function makeCard(canvas, label) {
   el.innerHTML = `<div class="prev"><canvas></canvas><small class="hint">${label}</small></div>
     <div class="fields">
       ${fieldHTML('รหัส 5 หลัก', 'id')}<div class="who"></div>
+      ${fieldHTML('อายุ (ปี)', 'age', 'number')}<label>เพศ</label><select name="sex"><option value="M">ชาย</option><option value="F">หญิง</option></select>
       ${fieldHTML('ดึงข้อ (ครั้ง)', 'pullups', 'number')}${fieldHTML('ดันพื้น (ครั้ง)', 'pushups', 'number')}${fieldHTML('ลุกนั่ง (ครั้ง)', 'situps', 'number')}
       <label>วิ่ง 2 กม.</label><div class="run"><input type="number" name="mm" inputmode="numeric"> นาที <input type="number" name="ss" inputmode="numeric"> วินาที</div>
       <div class="msg"></div>
       <div class="act"><label><input type="checkbox" name="sel" checked> บันทึก</label><button data-a="rot">หมุน 180°</button><button data-a="del">ลบ</button></div>
     </div>`;
   const card = { id: ++uid, el, canvas, label, saved: false };
-  el.addEventListener('input', () => { el.querySelectorAll('input.w').forEach(i => i.classList.remove('w')); refreshWho(card); updateButtons(); });
+  el.addEventListener('input', e => { if (e.target.name === 'id') card.filledFor = null; el.querySelectorAll('input.w').forEach(i => i.classList.remove('w')); refreshWho(card); updateButtons(); });
   el.addEventListener('click', e => { const a = e.target.dataset.a; if (a === 'del') { el.remove(); cards.splice(cards.indexOf(card), 1); updateButtons(); }
     if (a === 'rot') { const r = document.createElement('canvas'); r.width = card.canvas.width; r.height = card.canvas.height;
       const c = r.getContext('2d'); c.translate(r.width, r.height); c.rotate(Math.PI); c.drawImage(card.canvas, 0, 0); card.canvas = r; runCard(card); } });
@@ -387,10 +403,13 @@ function runCard(card) {
 }
 const whoCache = {};
 async function refreshWho(card) {
-  const code = inp(card, 'id').value.trim(), who = $('.who', card.el);
+  const code = inp(card, 'id').value.trim(), who = $('.who', card.el), rid = $('#round').value, key = rid + ':' + code;
   if (!/^\d{5}$/.test(code)) { who.className = 'who bad'; who.textContent = 'รหัสไม่ครบ 5 หลัก'; return; }
-  if (!(code in whoCache)) { try { Object.assign(whoCache, { [code]: null }, await (await fetch(`?action=lookup&codes=${code}`)).json()); } catch (e) { whoCache[code] = null; } }
-  const s = whoCache[code]; who.className = 'who ' + (s ? 'ok' : 'bad'); who.textContent = s ? `${s.name}${s.age ? ' · อายุ ' + s.age : ''}` : 'ไม่พบรหัสนี้ในฐานข้อมูล';
+  if (!(key in whoCache)) { try { const j = await (await fetch(`?action=lookup&round=${rid}&codes=${code}`)).json(); whoCache[key] = j[code] || null; } catch (e) { whoCache[key] = null; } }
+  const s = whoCache[key]; who.className = 'who ' + (s ? 'ok' : 'bad');
+  who.textContent = s ? `${s.name}${s.prev ? ' · มีผลเดิมในรอบนี้ (จะถูกทับ)' : ''}` : 'ไม่พบรหัสนี้ในฐานข้อมูล';
+  if (s && card.filledFor !== key) { card.filledFor = key; if (!inp(card, 'age').value && s.age) inp(card, 'age').value = s.age; inp(card, 'sex').value = s.sex; }
+  inp(card, 'age').classList.toggle('w', !inp(card, 'age').value);
   card.known = !!s; updateButtons();
 }
 function updateButtons() { const n = cards.filter(c => !c.saved).length; $('#saveAll').disabled = !n; $('#count').textContent = cards.length ? `${cards.length} แผ่น` : ''; }
@@ -408,6 +427,7 @@ async function loadFile(file) {
 }
 async function handleFiles(files) { for (const f of files) { try { await loadFile(f); } catch (e) { alert('เปิดไฟล์ไม่ได้: ' + f.name); } } }
 
+$('#round').onchange = () => cards.forEach(c => { c.filledFor = null; if (!c.saved) refreshWho(c); });
 $('#pick').onclick = () => $('#file').click();
 $('#file').onchange = e => { handleFiles([...e.target.files]); e.target.value = ''; };
 const drop = $('#drop');
@@ -421,13 +441,13 @@ $('#saveAll').onclick = async () => {
   const codes = todo.map(c => inp(c, 'id').value.trim()), dup = codes.filter((c, i) => codes.indexOf(c) !== i);
   if (dup.length && !confirm('มีรหัสซ้ำในชุดนี้: ' + [...new Set(dup)].join(', ') + '\nรายการหลังจะทับรายการแรก ต้องการบันทึกต่อหรือไม่?')) return;
   const items = todo.map((c, i) => { const mm = inp(c, 'mm').value, ss = inp(c, 'ss').value, n = k => inp(c, k).value === '' ? null : +inp(c, k).value;
-    return { index: i, code: inp(c, 'id').value.trim(), pullups: n('pullups'), pushups: n('pushups'), situps: n('situps'), run_sec: mm === '' || ss === '' ? null : +mm * 60 + +ss }; });
+    return { index: i, code: inp(c, 'id').value.trim(), age: n('age'), sex: inp(c, 'sex').value, pullups: n('pullups'), pushups: n('pushups'), situps: n('situps'), run_sec: mm === '' || ss === '' ? null : +mm * 60 + +ss }; });
   $('#saveAll').disabled = true;
   try {
     const r = await fetch('?action=save', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': CSRF }, body: JSON.stringify({ round_id: +$('#round').value, items }) });
     const j = await r.json(); if (!r.ok) throw new Error(j.error || 'ผิดพลาด');
     j.results.forEach(res => { const c = todo[res.index], m = $('.msg', c.el);
-      if (res.ok) { c.saved = true; c.el.classList.add('done'); m.className = 'msg ok'; m.textContent = '✔ บันทึกแล้ว' + (j.scored ? '' : ' (ค่าดิบ — ยังไม่คำนวณคะแนน)'); c.el.querySelectorAll('input,button').forEach(i => i.disabled = true); }
+      if (res.ok) { c.saved = true; c.el.classList.add('done'); m.className = 'msg ok'; m.textContent = '✔ บันทึกแล้ว · คะแนนรวม ' + res.total; c.el.querySelectorAll('input,button,select').forEach(i => i.disabled = true); }
       else { c.el.classList.add('err'); m.className = 'msg bad'; m.textContent = '✖ ' + res.error; } });
   } catch (e) { alert(e.message); }
   updateButtons();
