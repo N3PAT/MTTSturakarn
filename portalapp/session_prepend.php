@@ -7,11 +7,16 @@
  *
  * เหตุผล: บน Render ไฟล์ในเครื่องจะถูกล้างทุกครั้งที่ deploy ใหม่ (commit ลง GitHub)
  * Session แบบไฟล์เลยหาย -> ทุกคนโดนเด้งไปหน้า login
- * เก็บใน DB (Aiven) แทน -> deploy กี่ครั้งก็ยัง login ค้างอยู่
+ * เก็บใน DB แทน -> deploy กี่ครั้งก็ยัง login ค้างอยู่
  */
 if (PHP_SAPI === 'cli') {
     return;
 }
+
+// ไม่แสดง error/warning บนหน้าเว็บ (ดูได้ใน Logs ของ Render)
+ini_set('display_errors', '0');
+ini_set('display_startup_errors', '0');
+ini_set('log_errors', '1');
 
 if (!class_exists('MttsDbSessionHandler')) {
     class MttsDbSessionHandler implements SessionHandlerInterface
@@ -114,7 +119,10 @@ if (!class_exists('MttsDbSessionHandler')) {
         $db = mysqli_init();
         $db->options(MYSQLI_OPT_CONNECT_TIMEOUT, 5);
         $db->ssl_set(null, null, null, null, null);
-        $db->real_connect($host, $user, $pass, $name, $port, null, MYSQLI_CLIENT_SSL);
+        // @ กัน warning หลุดออกหน้าจอ ซึ่งทำให้หน้าอื่นตั้งค่า session ไม่ได้
+        if (!@$db->real_connect($host, $user, $pass, $name, $port, null, MYSQLI_CLIENT_SSL)) {
+            throw new RuntimeException((string)mysqli_connect_error());
+        }
         $db->set_charset('utf8mb4');
 
         // สร้างตารางให้อัตโนมัติถ้ายังไม่มี (ปลอดภัย รันซ้ำได้)
