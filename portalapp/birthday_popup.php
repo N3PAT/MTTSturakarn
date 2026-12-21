@@ -29,13 +29,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && isset($_POST['dob_token']))
 
     try {
         $code = (string)$_SESSION['student_code'];
-        $st = $conn->prepare("UPDATE students SET dob = ?, age = ? WHERE student_code = ? AND dob IS NULL");
-        $st->bind_param('sis', $dob, $age, $code);
+        $st = $conn->prepare("UPDATE students SET dob = ? WHERE student_code = ? AND dob IS NULL");
+        $st->bind_param('ss', $dob, $code);
         if (!$st->execute()) throw new Exception($st->error);
+        try { // อายุเป็นข้อมูลเสริม ถ้าบันทึกไม่ได้ก็ไม่ให้กระทบวันเกิด
+            $st = $conn->prepare("UPDATE students SET age = ? WHERE student_code = ?");
+            $st->bind_param('is', $age, $code);
+            $st->execute();
+        } catch (Throwable $ex) {
+            error_log('birthday_popup age: ' . $ex->getMessage());
+        }
         $reply(true);
     } catch (Throwable $ex) {
         error_log('birthday_popup save: ' . $ex->getMessage());
-        $reply(false, 'บันทึกไม่สำเร็จ กรุณาลองใหม่');
+        $reply(false, 'บันทึกไม่สำเร็จ (ฐานข้อมูล ' . (int)$ex->getCode() . ')');
     }
 }
 
@@ -101,12 +108,15 @@ function birthday_popup_html(mysqli $db): string
     error.textContent = '';
     try {
       const res = await fetch('main.php', { method: 'POST', body: new FormData(form) });
-      const data = await res.json();
+      const text = await res.text();
+      let data;
+      try { data = JSON.parse(text); }
+      catch (_) { throw new Error('บันทึกไม่สำเร็จ (HTTP ' + res.status + ') ' + text.trim().slice(0, 80)); }
       if (!data.ok) throw new Error(data.message);
       document.getElementById('dobOverlay').remove();
       document.body.style.overflow = '';
     } catch (err) {
-      error.textContent = err instanceof SyntaxError || err instanceof TypeError ? 'บันทึกไม่สำเร็จ กรุณาลองใหม่' : err.message;
+      error.textContent = err instanceof TypeError ? 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ กรุณาลองใหม่' : err.message;
       button.disabled = false;
     }
   });
