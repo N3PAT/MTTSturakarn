@@ -3,6 +3,18 @@
  * birthday_popup.php — popup กรอกวันเดือนปีเกิด (บันทึกลง students.dob)
  * require จาก main.php หลังตรวจ login และมี $conn แล้ว
  */
+// ถูกเรียกตรง ๆ ตอนกดบันทึก (ไม่ได้ผ่าน main.php) ต้องเปิด session และต่อฐานข้อมูลเอง
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    ini_set('display_errors', 0);
+    if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+    require_once __DIR__ . '/db.php';
+    if (empty($_SESSION['student_code']) || !isset($conn)) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'message' => 'กรุณาเข้าสู่ระบบใหม่'], JSON_UNESCAPED_UNICODE);
+        exit();
+    }
+    $conn->set_charset('utf8mb4');
+}
 if (empty($_SESSION['student_code']) || !isset($conn)) return;
 
 if (empty($_SESSION['dob_token'])) $_SESSION['dob_token'] = bin2hex(random_bytes(16));
@@ -107,7 +119,7 @@ function birthday_popup_html(mysqli $db): string
     button.disabled = true;
     error.textContent = '';
     try {
-      const res = await fetch('main.php', { method: 'POST', body: new FormData(form) });
+      const res = await fetch('birthday_popup.php', { method: 'POST', body: new FormData(form) });
       const text = await res.text();
       let data;
       try { data = JSON.parse(text); }
