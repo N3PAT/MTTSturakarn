@@ -272,89 +272,118 @@ $jsLayout = [
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>สแกนกระดาษคำตอบสมรรถภาพทางกาย</title>
+<link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-  :root { --bg:#f5f6f8; --card:#fff; --ink:#1c1f24; --mut:#6b7280; --line:#e2e5ea; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --pri:#1d4ed8; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#14161a; --card:#1d2026; --ink:#e8eaee; --mut:#98a0ad; --line:#2d323b; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --pri:#6ea0ff; } }
-  * { box-sizing: border-box; }
+  :root { --bg:#f3f1f8; --card:#fff; --ink:#221c33; --mut:#6d6780; --line:#e3deee; --soft:#f7f5fc;
+          --pri:#5b34b0; --pri2:#44248c; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#131119; --card:#1d1a27; --ink:#ece9f4; --mut:#a29cb5; --line:#322d42; --soft:#242030;
+          --pri:#8a63e0; --pri2:#3a2478; --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; } }
+  * { box-sizing:border-box; }
   [hidden] { display:none !important; }
-  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Sarabun","Noto Sans Thai",system-ui,sans-serif; font-size:15px; }
-  header { padding:14px 16px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
-  h1 { margin:0 0 10px; font-size:18px; }
-  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
-  .bar + .bar { margin-top:8px; }
-  .chk { display:inline-flex; gap:5px; align-items:center; font-size:14px; }
-  select, input[type=text], input[type=number] { font:inherit; color:var(--ink); background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:6px 9px; }
-  button, .btn { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:7px 13px; border-radius:8px; cursor:pointer; }
-  button.pri, .btn.pri { background:var(--pri); border-color:var(--pri); color:#fff; }
-  button:disabled { opacity:.5; cursor:default; }
-  main { padding:16px; max-width:1200px; margin:0 auto; }
-  a { color:var(--pri); }
-  #camWrap { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:14px; margin-bottom:16px; }
-  @media (max-width:800px) { #camWrap { grid-template-columns:1fr; } }
-  .vid { position:relative; background:#000; border-radius:12px; overflow:hidden; line-height:0; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 "Sarabun",system-ui,sans-serif; }
+
+  header { background:var(--pri2); color:#fff; padding:14px 20px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; }
+  h1 { margin:0; font-size:19px; }
+  nav { display:flex; flex-wrap:wrap; gap:8px; }
+  nav a { color:#fff; text-decoration:none; font-size:14px; padding:6px 12px; border:1px solid #ffffff55; border-radius:8px; }
+  nav a:hover { background:#ffffff22; }
+
+  main { display:grid; grid-template-columns:300px minmax(0,1fr); gap:18px; max-width:1320px; margin:0 auto; padding:18px; align-items:start; }
+  aside { position:sticky; top:18px; background:var(--card); border:1px solid var(--line); border-radius:14px; }
+  .step { padding:16px; display:grid; gap:10px; }
+  .step + .step { border-top:1px solid var(--line); }
+  .step h2 { margin:0; font-size:15px; display:flex; gap:8px; align-items:center; }
+  .step h2 b { width:24px; height:24px; border-radius:50%; background:var(--pri); color:#fff; display:grid; place-items:center; font-size:13px; }
+
+  select, input[type=text], input[type=number] { font:inherit; color:var(--ink); background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:7px 10px; width:100%; min-width:0; }
+  button { font:inherit; font-weight:600; border:1px solid var(--line); background:var(--card); color:var(--ink); padding:9px 14px; border-radius:9px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--pri); }
+  button.pri { background:var(--pri); border-color:var(--pri); color:#fff; }
+  button:disabled { opacity:.45; cursor:default; }
+  :focus-visible { outline:3px solid var(--pri); outline-offset:2px; }
+  input[type=checkbox] { accent-color:var(--pri); width:16px; height:16px; flex:none; margin:3px 0 0; }
+  .chk { display:flex; gap:8px; align-items:flex-start; font-size:14px; }
+  .hint { color:var(--mut); font-size:13px; margin:0; }
+
+  .work { display:grid; gap:16px; min-width:0; }
+  #camWrap { display:grid; grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:14px; }
+  .vid { position:relative; background:#000; border-radius:14px; overflow:hidden; line-height:0; align-self:start; }
   .vid video { width:100%; display:block; }
   .vid video.flip { transform:rotate(180deg); }
   .vid canvas { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
-  #log { background:#0f1115; color:#d6dae1; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; min-height:220px; max-height:420px; overflow:auto; padding:8px 10px; border-radius:12px; white-space:pre-wrap; }
+  #log { background:#17141f; color:#d9d6e3; font:12.5px/1.6 ui-monospace,Consolas,monospace; height:320px; overflow:auto; padding:10px 12px; border-radius:14px; white-space:pre-wrap; }
   #log .ln.ok { color:#4ade80; } #log .ln.warn { color:#fbbf24; } #log .ln.bad { color:#f87171; }
-  #drop { border:2px dashed var(--line); border-radius:12px; padding:22px; text-align:center; color:var(--mut); background:var(--card); }
-  #drop.over { border-color:var(--pri); }
-  #list { display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:14px; margin-top:16px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; display:flex; gap:12px; }
+  #drop { border:2px dashed var(--line); border-radius:14px; padding:30px 20px; text-align:center; background:var(--card); color:var(--mut); }
+  #drop strong { display:block; color:var(--ink); font-size:17px; margin-bottom:4px; }
+  #drop.over { border-color:var(--pri); background:var(--soft); }
+
+  #list { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,400px),1fr)); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; gap:14px; align-items:flex-start; }
   .card.err { border-color:var(--bad); }
-  .card.done { border-color:var(--ok); opacity:.8; }
+  .card.done { border-color:var(--ok); background:color-mix(in srgb,var(--ok) 6%,var(--card)); }
   .prev { width:130px; flex:none; }
-  .prev canvas { width:130px; border:1px solid var(--line); border-radius:6px; display:block; }
-  .fields { flex:1; min-width:0; display:grid; grid-template-columns:auto 1fr; gap:6px 8px; align-items:center; }
+  .prev canvas { width:100%; border:1px solid var(--line); border-radius:8px; display:block; }
+  .fields { flex:1; min-width:0; display:grid; grid-template-columns:96px minmax(0,1fr); gap:7px 10px; align-items:center; }
   .fields label { color:var(--mut); font-size:13px; }
-  .fields input[type=text], .fields input[type=number], .fields select { width:100%; }
-  .fields input.w, .fields select.w { border-color:var(--warn); background:color-mix(in srgb, var(--warn) 12%, var(--bg)); }
-  .run { display:flex; gap:6px; align-items:center; }
-  .run input { width:64px !important; }
-  .who { grid-column:1/-1; font-size:13px; min-height:18px; }
-  .who.ok { color:var(--ok); } .who.bad { color:var(--bad); }
-  .act { grid-column:1/-1; display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:2px; }
-  .act small { color:var(--mut); }
-  .msg { grid-column:1/-1; font-size:13px; }
-  .msg.ok { color:var(--ok); } .msg.bad { color:var(--bad); }
-  .hint { color:var(--mut); font-size:13px; margin-top:8px; }
+  .fields input.w, .fields select.w { border-color:var(--warn); background:color-mix(in srgb,var(--warn) 14%,var(--card)); }
+  .run { display:flex; gap:6px; align-items:center; font-size:13px; }
+  .who, .msg, .act { grid-column:1/-1; font-size:13px; }
+  .msg:empty { display:none; }
+  .who.ok, .msg.ok { color:var(--ok); } .who.bad, .msg.bad { color:var(--bad); }
+  .act { display:flex; gap:8px; align-items:center; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:10px; }
+  .act label { display:flex; gap:6px; align-items:center; margin-right:auto; color:var(--ink); font-size:14px; }
+  .act input { margin:0; }
+  .act button { padding:5px 11px; font-size:13px; }
+
+  @media (max-width:1100px) { #camWrap { grid-template-columns:1fr; } #log { height:180px; } }
+  @media (max-width:760px) { main { grid-template-columns:1fr; padding:12px; gap:12px; } aside { position:static; } }
+  @media (max-width:460px) { .card { flex-direction:column; } .prev { align-self:center; } .fields { width:100%; flex:none; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>สแกนกระดาษคำตอบสมรรถภาพทางกาย
-    <a class="hint" href="admin_fitness_entry.php?round=<?= (int)$selRound ?>">← กรอกคะแนนรายคน</a>
-    <a class="hint" href="?action=sheet" target="_blank">🖨 พิมพ์กระดาษคำตอบ (A4 แนวนอน 3 แผ่น)</a>
-  </h1>
-  <div class="bar">
-    <label>รอบการทดสอบ
-      <select id="round">
+  <h1>สแกนกระดาษคำตอบสมรรถภาพทางกาย</h1>
+  <nav>
+    <a href="admin_fitness_entry.php?round=<?= (int)$selRound ?>">กรอกคะแนนรายคน</a>
+    <a href="?action=sheet" target="_blank">พิมพ์กระดาษคำตอบ</a>
+  </nav>
+</header>
+<main>
+  <aside>
+    <div class="step">
+      <h2><b>1</b> เลือกรอบการทดสอบ</h2>
+      <select id="round" aria-label="รอบการทดสอบ">
         <?php foreach ($rounds as $r): ?>
           <option value="<?= (int)$r['id'] ?>"<?= (int)$r['id'] === $selRound ? ' selected' : '' ?>>ครั้งที่ <?= (int)$r['round_no'] ?><?= $r['test_date'] ? ' · ' . h($r['test_date']) : '' ?><?= $r['title'] ? ' · ' . h($r['title']) : '' ?></option>
         <?php endforeach; ?>
       </select>
-    </label>
-    <button class="pri" id="pick">เลือกรูป / ไฟล์สแกน</button>
-    <input id="file" type="file" accept="image/*" capture="environment" multiple hidden>
-    <button id="saveAll" disabled>บันทึกที่เลือกทั้งหมด</button>
-    <span id="count" class="hint"></span>
+    </div>
+    <div class="step">
+      <h2><b>2</b> นำเข้ากระดาษคำตอบ</h2>
+      <button class="pri" id="pick">เลือกรูป / ไฟล์สแกน</button>
+      <input id="file" type="file" accept="image/*" capture="environment" multiple hidden>
+      <button id="camBtn">📷 เปิดกล้อง (live)</button>
+      <select id="camSel" title="เลือกกล้อง" aria-label="เลือกกล้อง"><option value="">กล้องเริ่มต้น</option></select>
+      <label class="chk"><input type="checkbox" id="flip"> กลับภาพกล้อง 180°</label>
+      <label class="chk"><input type="checkbox" id="relax"> รับแผ่นที่เว้นว่างบางช่อง</label>
+    </div>
+    <div class="step">
+      <h2><b>3</b> ตรวจสอบและบันทึก</h2>
+      <p class="hint">ช่องสีส้มคือฝนไม่ชัด ไม่ฝน หรือฝนซ้อน กรุณาตรวจก่อนบันทึก</p>
+      <label class="chk"><input type="checkbox" id="autoSave"> บันทึกอัตโนมัติเมื่ออ่านครบและพบรหัส (โหมดกล้อง)</label>
+      <button class="pri" id="saveAll" disabled>บันทึกที่เลือกทั้งหมด</button>
+      <span id="count" class="hint"></span>
+    </div>
+  </aside>
+  <div class="work">
+    <section id="camWrap" hidden>
+      <div class="vid"><video id="cam" playsinline muted></video><canvas id="ov"></canvas></div>
+      <div id="log"></div>
+    </section>
+    <div id="drop"><strong>ลากรูปมาวางที่นี่</strong>รูป A4 แนวนอน 3 แผ่นจะถูกแยกให้อัตโนมัติ ต้องเห็นสี่เหลี่ยมดำมุมกระดาษครบทุกแผ่น</div>
+    <div id="list"></div>
+    <p class="hint">ระบบอ่านค่าในเบราว์เซอร์ ไม่อัปโหลดรูปไปเซิร์ฟเวอร์ โหมดกล้องจะรอให้ค่านิ่ง 3 เฟรมแล้วเพิ่มเข้ารายการเอง (กล้อง 1080p ขึ้นไปแม่นที่สุด)</p>
   </div>
-  <div class="bar">
-    <select id="camSel" title="เลือกกล้อง"><option value="">กล้องเริ่มต้น</option></select>
-    <button class="pri" id="camBtn">📷 เปิดกล้อง (live)</button>
-    <label class="chk"><input type="checkbox" id="autoSave"> บันทึกอัตโนมัติเมื่ออ่านครบและพบรหัสในฐานข้อมูล</label>
-    <label class="chk"><input type="checkbox" id="relax"> รับแผ่นที่เว้นว่างบางช่อง</label>
-    <label class="chk"><input type="checkbox" id="flip"> กลับภาพกล้อง 180°</label>
-  </div>
-</header>
-<main>
-  <section id="camWrap" hidden>
-    <div class="vid"><video id="cam" playsinline muted></video><canvas id="ov"></canvas></div>
-    <div id="log"></div>
-  </section>
-  <div id="drop">ลากรูปมาวางที่นี่ หรือกด “เลือกรูป / ไฟล์สแกน” · รูป A4 แนวนอน 3 แผ่นจะถูกแยกให้อัตโนมัติ · เห็นสี่เหลี่ยมดำมุมกระดาษครบทุกแผ่น</div>
-  <div id="list"></div>
-  <p class="hint">ระบบอ่านค่าในเบราว์เซอร์ ไม่อัปโหลดรูปไปเซิร์ฟเวอร์ — ช่องที่ไฮไลต์สีส้มคือฝนไม่ชัด/ไม่ฝน/ฝนซ้อน กรุณาตรวจก่อนบันทึก · โหมดกล้อง: วางกระดาษให้เห็นสี่เหลี่ยมดำครบ ระบบจะรอให้ค่านิ่ง 3 เฟรมแล้วเพิ่มเข้ารายการเอง (กล้อง 1080p ขึ้นไปจะแม่นที่สุด)</p>
 </main>
 
 <script>
