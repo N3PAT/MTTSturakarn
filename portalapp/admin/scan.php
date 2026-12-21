@@ -496,26 +496,62 @@ function detectSlips(img) {
   }
   return first;
 }
+/* หาขีดดำหัวแถว (ซ้าย/ขวา) เพื่อชดเชยกระดาษโค้ง/เบี้ยว คืนค่าความคลาดเคลื่อนเป็น มม. */
+function findTick(img, H, tx, ty) {
+  const { g, w, h } = img;
+  let dx = 0, dy = 0;
+  for (let pass = 0; pass < 2; pass++) {
+    const pts = [];
+    for (let v = -2.6; v <= 2.6; v += 0.25) for (let u = -3.2; u <= 3.2; u += 0.25) {
+      const [px, py] = proj(H, tx + dx + u, ty + dy + v), x = Math.round(px), y = Math.round(py);
+      if (x >= 0 && y >= 0 && x < w && y < h) pts.push([u, v, g[y * w + x]]);
+    }
+    if (!pts.length) return null;
+    const light = pts.map(p => p[2]).sort((a, b) => a - b)[Math.floor(pts.length * 0.85)];
+    const dark = pts.filter(p => p[2] < light * 0.6), area = dark.length * 0.0625; // ตร.มม. (ขีดจริง = 8)
+    if (area < 4 || area > 14) return null;
+    dx += dark.reduce((a, p) => a + p[0], 0) / dark.length;
+    dy += dark.reduce((a, p) => a + p[1], 0) / dark.length;
+  }
+  return Math.abs(dx) <= 3 && Math.abs(dy) <= 3 ? [dx, dy] : null;
+}
+/* ความเข้มของวงกลม 0..1 เทียบกับสีกระดาษรอบวงนั้นเอง (ไม่โดนเงาหลอก) */
+function bubbleDark(img, H, cx, cy) {
+  const { g, w, h } = img;
+  const at = (mx, my) => { const [px, py] = proj(H, mx, my), x = Math.round(px), y = Math.round(py);
+    return x >= 0 && y >= 0 && x < w && y < h ? g[y * w + x] : null; };
+  const around = [];
+  for (const u of [-3, -1.5, 0, 1.5, 3]) for (const v of [-3.25, 3.25]) { const p = at(cx + u, cy + v); if (p !== null) around.push(p); }
+  around.sort((a, b) => a - b);
+  const paper = Math.max(1, around[Math.floor(around.length * 0.7)] || 255);
+  let sum = 0, n = 0;
+  for (let v = -1.7; v <= 1.7; v += 0.25) for (let u = -1.7; u <= 1.7; u += 0.25) {
+    if (u * u + v * v > 2.89) continue;
+    const p = at(cx + u, cy + v); if (p === null) continue;
+    sum += Math.max(0, 1 - p / paper); n++;
+  }
+  return n ? sum / n : 0;
+}
 /* อ่านการฝนของ 1 แผ่นด้วย homography H */
 function readSlip(img, H) {
-  const { g, w, h } = img, rad = 1.6, rows = [];
-  for (const row of LAYOUT.rows) {
-    const vals = LAYOUT.cols.map(cx => {
-      const [px, py] = proj(H, cx, row.y), [qx] = proj(H, cx + 1, row.y), s = Math.abs(qx - px), r = rad * s;
-      let sum = 0, n = 0;
-      for (let y = Math.floor(py - r); y <= Math.ceil(py + r); y++) for (let x = Math.floor(px - r); x <= Math.ceil(px + r); x++) {
-        if (x < 0 || y < 0 || x >= w || y >= h || (x - px) ** 2 + (y - py) ** 2 > r * r) continue; sum += 255 - g[y * w + x]; n++;
-      }
-      return n ? sum / n : 0;
+  const rows = LAYOUT.rows.map(row => {
+    const L = findTick(img, H, 5.2, row.y), R = findTick(img, H, 93.8, row.y);
+    const l = L || R || [0, 0], r = R || L || [0, 0];
+    const pos = LAYOUT.cols.map(cx => {
+      const t = (cx - 5.2) / 88.6;
+      return [cx + l[0] + (r[0] - l[0]) * t, row.y + l[1] + (r[1] - l[1]) * t];
     });
-    rows.push({ field: row.field, y: row.y, vals });
-  }
-  // เกณฑ์ปรับตามความเข้มการฝนของแผ่นนี้
-  const ex = rows.map(r => { const m = median(r.vals); r.ex = r.vals.map(v => v - m); return Math.max(...r.ex); });
-  const T = Math.max(22, 0.5 * median(ex));
+    return { field: row.field, y: row.y, pos, vals: pos.map(([x, y]) => bubbleDark(img, H, x, y)) };
+  });
+  for (const r of rows) { const m = median(r.vals); r.ex = r.vals.map(v => v - m); r.top = Math.max(...r.ex); }
+  // เกณฑ์ขั้นต่ำ 0.14 และปรับตามความเข้มดินสอของแผ่นนี้
+  const strong = rows.map(r => r.top).filter(v => v > 0.14);
+  const T = Math.max(0.14, strong.length ? 0.45 * median(strong) : 0);
   for (const r of rows) {
     r.marked = r.ex.map((v, i) => v > T ? i : -1).filter(i => i >= 0);
-    r.digit = r.marked.length ? r.ex.indexOf(Math.max(...r.ex)) : null;
+    // ฝนซ้อนแต่วงหนึ่งเข้มกว่ามาก (รอยลบไม่หมด) ให้ถือวงที่เข้มกว่า
+    if (r.marked.length > 1) { const d = r.marked.filter(i => r.ex[i] > 0.65 * r.top); if (d.length === 1) r.marked = d; }
+    r.digit = r.marked.length === 1 ? r.marked[0] : null;
     r.state = r.marked.length === 0 ? 'blank' : r.marked.length > 1 ? 'multi' : 'ok';
   }
   return { rows };
@@ -561,7 +597,7 @@ function drawPreview(card) {
       ctx.strokeStyle = '#dc2626'; ctx.lineWidth = 2; ctx.strokeRect(ax * sc, (ay - 14) * sc, (bx - ax) * sc, 28 * sc);
     }
     for (const i of r.marked) {
-      const [x, y] = proj(card.res.H, LAYOUT.cols[i], r.y); ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 2.5;
+      const [x, y] = proj(card.res.H, ...r.pos[i]); ctx.strokeStyle = '#16a34a'; ctx.lineWidth = 2.5;
       ctx.beginPath(); ctx.arc(x * sc, y * sc, 9 * sc, 0, 7); ctx.stroke();
     }
   }
