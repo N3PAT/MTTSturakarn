@@ -24,7 +24,7 @@ header('Cache-Control: private, no-cache, must-revalidate');
 header('Vary: Cookie');
 header_remove('Pragma');
 header_remove('Expires');
-
+require_once 'birthday_popup.php';
 require_once 'db.php';
 require_once 'push_config.php';   // คีย์ VAPID ชุดเดียวกับที่เซิร์ฟเวอร์ใช้เซ็นตอนส่ง push
 @include_once 'vote_lib.php'; // vote_window()
@@ -1077,6 +1077,7 @@ ob_start(); // เก็บ HTML ไว้ก่อน เพื่อคำน�
     showConsoleWarning();
   })();
   </script>
+    <?= birthday_popup_html($conn) ?>
 </body>
 </html>
 <?php
