@@ -69,19 +69,24 @@ $D = [
 function f($n, $w, $v = '', $m = ''): string {
     global $D;
     $val = $D[$n] ?? ($m !== '' ? ($D[$m] ?? '') : $v);
-    return '<input class="f" name="' . $n . '" style="width:' . $w . '" value="' . e($val) . '"' . ($m !== '' ? ' data-m="' . $m . '"' : '') . '>';
+    return '<input class="f" name="' . $n . '" style="width:' . $w . ';flex-grow:' . (float)$w . '" value="' . e($val) . '"' . ($m !== '' ? ' data-m="' . $m . '"' : '') . '>';
 }
 function ck($n): string { return '<input type="checkbox" class="bx" name="' . $n . '">'; }
 function top($subject): string {
     global $D;
     $D['subject'] = $subject;
-    return '<div class="r">เขียนที่ ' . f('place', '60mm') . '</div>'
-        . '<div class="r">วันที่ ' . f('day', '14mm') . ' เดือน ' . f('month', '28mm') . ' พ.ศ. ' . f('year', '16mm') . '</div>'
-        . '<div>เรื่อง ' . f('subject', '85mm') . '</div><div>เรียน ' . f('to', '85mm') . '</div><br>';
+    return '<div class="ln r">เขียนที่ ' . f('place', '60mm') . '</div>'
+        . '<div class="ln r">วันที่ ' . f('day', '14mm') . ' เดือน ' . f('month', '28mm') . ' พ.ศ. ' . f('year', '16mm') . '</div>'
+        . '<div class="ln h"><b>เรื่อง</b>' . f('subject', '60mm') . '</div><div class="ln h"><b>เรียน</b>' . f('to', '60mm') . '</div><br>';
 }
+function ln($h, $c = ''): string { return '<div class="ln ' . $c . '">' . $h . '</div>'; }
 function sig($k, $pre = '(ลงชื่อ)', $date = true): string {
-    return '<div class="sg">' . $pre . ' ' . f($k . '_n', '48mm') . '<br>( ' . f($k . '_n2', '46mm', '', $k . '_n') . ' )<br>ตำแหน่ง ' . f($k . '_p', '44mm')
-        . ($date ? '<br>' . f($k . '_d', '12mm') . ' / ' . f($k . '_m', '18mm') . ' / ' . f($k . '_y', '12mm') : '') . '</div>';
+    return '<div class="sg">' . ln($pre . f($k . '_n', '40mm')) . ln('(' . f($k . '_n2', '40mm', '', $k . '_n') . ')', 'in')
+        . ln('ตำแหน่ง' . f($k . '_p', '40mm'))
+        . ($date ? ln(f($k . '_d', '12mm') . '/' . f($k . '_m', '16mm') . '/' . f($k . '_y', '12mm'), 'in') : '') . '</div>';
+}
+function me($k = 's', $m = 'name'): string {
+    return '<div class="sg">' . ln('นชท.' . f($k . '_name', '40mm', '', $m)) . ln('(' . f($k . '_name2', '40mm', '', $m) . ')', 'in') . '</div>';
 }
 function who(): string { return f('name', '65mm'); }
 $tabs = ['01' => 'ใบลา', '02' => 'รายงานความผิด', '03' => 'รายงานชี้แจง', '04' => 'ชุดวอร์ม', '05' => 'เปลี่ยนเวร'];
@@ -94,30 +99,37 @@ $tabs = ['01' => 'ใบลา', '02' => 'รายงานความผิ�
 <title>ใบ กนร. - MTTS</title>
 <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
 <style>
+@font-face{font-family:'SarabunForm';src:local('TH SarabunPSK'),local('THSarabunPSK'),url('fonts/THSarabunPSK.ttf') format('truetype');font-weight:400}
+@font-face{font-family:'SarabunForm';src:local('TH SarabunPSK Bold'),local('THSarabunPSK-Bold'),url('fonts/THSarabunPSK%20Bold.ttf') format('truetype');font-weight:700}
 :root{--p:#503896}
 *{box-sizing:border-box}
-body{margin:0;background:#d9dce6;font-family:'Sarabun',sans-serif;color:#111}
-.bar{position:sticky;top:0;z-index:10;background:var(--p);color:#fff;padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.bar button,.bar select{font:inherit;font-size:.9rem;border:0;border-radius:999px;padding:6px 14px;cursor:pointer}
+body{margin:0;background:#d9dce6;font-family:'SarabunForm','Sarabun',sans-serif;color:#000}
+.bar{position:sticky;top:0;z-index:10;background:var(--p);color:#fff;padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:18px}
+.bar button,.bar select{font:inherit;border:0;border-radius:999px;padding:4px 14px;cursor:pointer}
 .bar .tab{background:rgba(255,255,255,.18);color:#fff}.bar .tab.on{background:#fff;color:var(--p);font-weight:700}
 .bar .act{background:#fbbf24;color:#3b2a00;font-weight:700}.bar .sp{flex:1}
 .bar select{max-width:190px;background:#fff;color:#111;border-radius:8px}
-#msg{font-size:.85rem}
 .form{display:none}.form.on{display:block}
-.sheet{width:210mm;min-height:297mm;margin:12px auto;background:#fff;padding:18mm 20mm;font-size:15.5pt;line-height:2.05;box-shadow:0 2px 12px rgba(0,0,0,.2)}
-.no{text-align:right;font-weight:700}.ttl{text-align:center;font-weight:700;font-size:1.1em}
-.r{text-align:right}.ind{text-indent:12mm}.c{text-align:center}
-.f{border:0;border-bottom:1px dotted #333;background:transparent;font:inherit;text-align:center;padding:0 2px;height:1.55em;min-width:0;color:#0b3d91}
-.f.l{text-align:left}.f.w{width:100%;display:block}
-.bx{-webkit-appearance:none;appearance:none;width:1.35em;height:1.35em;border:1.5px solid #000;vertical-align:middle;margin:0 4px;text-align:center;line-height:1.2em;font:inherit;color:#0b3d91;cursor:pointer}
+.sheet{width:210mm;min-height:297mm;margin:12px auto;background:#fff;padding:13mm 25.4mm 10mm;font-size:16pt;line-height:22pt;box-shadow:0 2px 12px rgba(0,0,0,.2)}
+.sheet br{line-height:22pt}
+.no{text-align:right;font-weight:700;margin-bottom:9mm}.ttl{text-align:center;font-weight:700;font-size:18pt;margin-bottom:6mm}
+.ln{display:flex;align-items:baseline;column-gap:1mm;white-space:nowrap;min-height:22pt}
+.ln.r{justify-content:flex-end}.ln.r .f{flex:0 0 auto!important}
+.ln.h{width:74mm}.ln.h b{font-weight:400;width:12mm}
+.ln.ind{padding-left:12.7mm}.ln.in{padding-left:9mm}
+.ind{padding-left:12.7mm}.c{text-align:center;padding-left:45mm}
+.f{border:0;border-bottom:1.5px dotted #000;border-radius:0;background:transparent;font:inherit;text-align:center;padding:0;height:20pt;flex:1 1 0;min-width:0;color:#000}
+.f.l{text-align:left}.f.w{width:100%;display:block;height:22pt}
+.bx{-webkit-appearance:none;appearance:none;flex:none;width:8mm;height:7mm;border:1.5px solid #000;margin:0 1mm;text-align:center;font:inherit;color:#000;cursor:pointer;align-self:center}
 .bx:checked::after{content:"/"}
-.sg{margin:6px 0 4px auto;width:92mm;text-align:center}.sg.lf{margin-left:0}
-hr{border:0;border-top:1px dashed #000;margin:10px 0}
-table{width:100%;border-collapse:collapse;font-size:.9em;line-height:1.5}
-td,th{border:1px solid #000;padding:2px 3px;text-align:center}td .f{width:100%;border:0;height:1.9em}
-@media(max-width:230mm){.sheet{transform-origin:top left;zoom:.45;margin:6px 0}}
+.sg{margin:8mm 0 0 auto;width:66mm}.ack{padding-left:88mm;margin-top:8mm}.ack+.sg{margin-top:2mm}
+.two{display:flex;justify-content:space-between;align-items:flex-start}.two>.sg{margin:8mm 0 0}
+hr{border:0;border-top:2px dashed #000;margin:7mm 0}
+table{width:100%;border-collapse:collapse;line-height:20pt;margin-top:4mm;table-layout:fixed}
+td,th{border:1px solid #000;padding:0 2px;text-align:center;font-weight:400}td .f{width:100%;border:0;display:block}
+@media screen and (max-width:230mm){.sheet{zoom:.45;margin:6px 0}}
 @media print{@page{size:A4;margin:0}body{background:#fff}.bar{display:none}.form{display:none!important}.form.on{display:block!important}
- .sheet{margin:0;box-shadow:none;zoom:1;page-break-after:always;width:210mm;min-height:297mm}.f{color:#000}.bx{color:#000}}
+ .sheet{margin:0;box-shadow:none;break-after:page;height:296mm;min-height:0;overflow:hidden}.sheet:last-child{break-after:auto}}
 </style>
 </head>
 <body>
@@ -135,33 +147,36 @@ td,th{border:1px solid #000;padding:2px 3px;text-align:center}td .f{width:100%;b
 <div class="sheet">
   <div class="no">กนร.๐๑</div>
   <?= top('รายงานขออนุญาตลากิจ/ลาป่วย') ?>
-  <div class="ind">กระผม นชท. <?= f('name', '62mm') ?> เลขประจำตัว <?= f('code', '28mm') ?></div>
-  <div>วิชาช่าง <?= f('trade', '45mm') ?> ตอน <?= f('ton', '12mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> รุ่นที่ <?= f('batch', '14mm') ?> ขออนุญาตลา</div>
-  <div><?= ck('l_gid') ?>กิจ <?= ck('l_sick') ?>ป่วย เนื่องจาก <?= f('reason', '82mm') ?> มีกำหนด <?= f('days', '12mm') ?> วัน</div>
-  <div>ตั้งแต่วันที่ <?= f('d1', '12mm') ?> เดือน <?= f('m1', '22mm') ?> พ.ศ. <?= f('y1', '12mm') ?> ถึง วันที่ <?= f('d2', '12mm') ?> เดือน <?= f('m2', '22mm') ?> พ.ศ. <?= f('y2', '12mm') ?></div>
-  <div>ในระหว่างการลานี้ กระผมได้พักอาศัยอยู่บ้านเลขที่ <?= f('h', '18mm') ?> หมู่ที่ <?= f('moo', '12mm') ?> ซอย <?= f('soi', '30mm') ?> ถนน <?= f('road', '30mm') ?> ตำบล/แขวง <?= f('sub', '32mm') ?> อำเภอ/เขต <?= f('dist', '32mm') ?> จังหวัด <?= f('prov', '32mm') ?></div>
-  <div class="ind">ทั้งนี้ กระผมได้เคยลา <?= ck('p_gid') ?>กิจ <?= ck('p_sick') ?>ป่วย มาแล้ว <?= f('times', '12mm') ?> ครั้ง รวมครั้งนี้เป็น <?= f('tot', '12mm') ?> วัน</div>
+  <div class="ln ind">กระผม นชท. <?= f('name', '62mm') ?> เลขประจำตัว <?= f('code', '28mm') ?></div>
+  <div class="ln">ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '45mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> รุ่นที่ <?= f('batch', '14mm') ?> ขออนุญาตลา</div>
+  <div class="ln"><?= ck('l_gid') ?>กิจ <?= ck('l_sick') ?>ป่วย เนื่องจาก <?= f('reason', '82mm') ?> มีกำหนด <?= f('days', '12mm') ?> วัน</div>
+  <div class="ln">ตั้งแต่วันที่ <?= f('d1', '12mm') ?> เดือน <?= f('m1', '22mm') ?> พ.ศ. <?= f('y1', '12mm') ?> ถึง วันที่ <?= f('d2', '12mm') ?> เดือน <?= f('m2', '22mm') ?> พ.ศ. <?= f('y2', '12mm') ?></div>
+  <div class="ln">ในระหว่างการลานี้ กระผมได้พักอาศัยอยู่บ้านเลขที่ <?= f('h', '18mm') ?> หมู่ที่ <?= f('moo', '12mm') ?> ซอย <?= f('soi', '30mm') ?></div>
+  <div class="ln">ถนน <?= f('road', '30mm') ?> ตำบล/แขวง <?= f('sub', '32mm') ?> อำเภอ/เขต <?= f('dist', '32mm') ?> จังหวัด <?= f('prov', '32mm') ?></div>
+  <div class="ln ind">ทั้งนี้ กระผมได้เคยลา <?= ck('p_gid') ?>กิจ <?= ck('p_sick') ?>ป่วย มาแล้ว <?= f('times', '12mm') ?> ครั้ง รวมครั้งนี้เป็น <?= f('tot', '12mm') ?> วัน</div>
   <div class="c">ควรมิควรแล้วแต่จะกรุณา</div>
-  <div class="sg">นชท. <?= f('s_name', '50mm', '', 'name') ?><br>( <?= f('s_name2', '48mm', '', 'name') ?> )</div>
+  <?= me() ?>
   <hr>
-  <div class="ind">ในปีการศึกษานี้ นชท. <?= f('y_name', '55mm', '', 'name') ?> ได้เคยลา <?= ck('y_gid') ?>กิจ <?= ck('y_sick') ?>ป่วย มาแล้ว <?= f('y_days', '12mm') ?> วัน รวมครั้งนี้เป็น <?= f('y_tot', '12mm') ?> วัน</div>
-  <div class="ind">ทั้งนี้ การลาในช่วงปีการศึกษานี้อยู่ในอำนาจของ <?= f('auth', '50mm') ?> ผู้มีอำนาจอนุญาตให้ลาได้ตามข้อบังคับฯ</div>
-  <div class="c">ทราบ</div>
-  <div style="display:flex;justify-content:space-between"><?= sig('a', 'นชท.') ?><?= sig('b') ?></div>
-  <?= sig('c') ?>
+  <div class="ln ind">ในปีการศึกษานี้ นชท. <?= f('y_name', '55mm', '', 'name') ?> ได้เคยลา <?= ck('y_gid') ?>กิจ <?= ck('y_sick') ?>ป่วย</div>
+  <div class="ln">มาแล้ว <?= f('y_days', '12mm') ?> วัน รวมครั้งนี้เป็น <?= f('y_tot', '12mm') ?> วัน</div>
+  <div class="ln ind">ทั้งนี้ การลาในช่วงปีการศึกษานี้อยู่ในอำนาจของ <?= f('auth', '50mm') ?> ผู้มีอำนาจ</div>
+  <div>อนุญาตให้ลาได้ตามข้อบังคับฯ</div>
+  <div class="ack">ทราบ</div>
+  <div class="two"><?= sig('a', 'นชท.') ?><div><?= sig('b') ?><br><?= sig('c') ?></div></div>
 </div>
 <div class="sheet">
-  <div><?= f('place2', '60mm', 'พัน นร. ' . td($b) . ' กรม นร.รร.ชท.') ?></div>
-  <div class="ind">ขอรับรองว่า นชท. <?= f('r_name', '60mm', '', 'name') ?> ชั้นปีที่ <?= f('r_year', '12mm', '', 'class_year') ?></div>
-  <div>ตอนเรียน/สาขาวิชาช่าง <?= f('r_trade', '55mm', '', 'trade') ?> มีเวลาเรียนไม่น้อยกว่า ๘๐ %</div>
+  <div class="ln r">พัน นร. <?= f('place2', '14mm', td($b)) ?> กรม นร.รร.ชท.</div>
+  <div class="ln ind">ขอรับรองว่า นชท. <?= f('r_name', '60mm', '', 'name') ?> ชั้นปีที่ <?= f('r_year', '12mm', '', 'class_year') ?></div>
+  <div class="ln">ตอนเรียน/สาขาวิชาช่าง <?= f('r_trade', '55mm', '', 'trade') ?> มีเวลาเรียนไม่น้อยกว่า ๘๐ %</div>
   <table>
     <tr><th rowspan="2" width="8%">ลำดับ</th><th rowspan="2">วิชา</th><th colspan="2">วันเรียน</th><th rowspan="2" width="20%">อาจารย์ผู้สอน</th><th rowspan="2" width="14%">วันที่อนุญาต</th></tr>
     <tr><th width="14%">วันที่</th><th width="18%">ระหว่างเวลา ถึงเวลา</th></tr>
     <?php for ($i = 1; $i <= 10; $i++): ?>
     <tr><td><?= td($i) ?></td><td><?= f("t{$i}_sub", '100%') ?></td><td><?= f("t{$i}_date", '100%') ?></td><td><?= f("t{$i}_time", '100%') ?></td><td><?= f("t{$i}_tch", '100%') ?></td><td><?= f("t{$i}_ok", '100%') ?></td></tr>
     <?php endfor; ?>
+    <tr><td>&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>
   </table>
-  <br><div class="c">- อนุมัติ</div>
+  <br><div class="ack">- อนุมัติ</div>
   <?= sig('d') ?>
 </div>
 </form>
@@ -170,32 +185,33 @@ td,th{border:1px solid #000;padding:2px 3px;text-align:center}td .f{width:100%;b
 <form class="form" id="f02"><div class="sheet">
   <div class="no">กนร.๐๒</div>
   <?= top('รายงานความผิด') ?>
-  <div class="ind">เนื่องด้วยกระผม/ดิฉัน <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> ภาค <?= f('phase', '22mm') ?></div>
-  <div>รหัสประจำตัว <?= f('code', '28mm') ?> ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> ได้กระทำความผิดหมวด <?= f('cat', '50mm') ?> กล่าวคือ <?= f('d1', '50mm') ?></div>
+  <div class="ln ind">เนื่องด้วยกระผม/ดิฉัน <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> ภาค <?= f('phase', '22mm') ?></div>
+  <div class="ln">รหัสประจำตัว <?= f('code', '28mm') ?> ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> ได้กระทำความผิดหมวด</div>
+  <div class="ln"><?= f('cat', '50mm') ?> กล่าวคือ <?= f('d1', '50mm') ?></div>
   <input class="f w l" name="d2"><input class="f w l" name="d3"><input class="f w l" name="d4">
-  <div>ถูกตรวจพบโดย <?= f('by', '58mm') ?> เมื่อเวลา <?= f('time', '18mm') ?> ของวันที่ <?= f('on', '40mm') ?></div>
-  <div>ในระหว่างปีการศึกษานี้ กระผม/ดิฉัน <?= f('ever', '20mm', 'ไม่เคย') ?> ถูกตัดคะแนนความประพฤติมาก่อน <?= f('pts', '20mm') ?> คะแนน</div>
+  <div class="ln">ถูกตรวจพบโดย <?= f('by', '58mm') ?> เมื่อเวลา <?= f('time', '18mm') ?> ของวันที่ <?= f('on', '40mm') ?></div>
+  <div class="ln">ในระหว่างปีการศึกษานี้ กระผม/ดิฉัน <?= f('ever', '20mm', 'ไม่เคย') ?> ถูกตัดคะแนนความประพฤติมาก่อน <?= f('pts', '20mm') ?> คะแนน</div>
   <div>ซึ่งความผิดในครั้งนี้ กระผม/ดิฉัน ยอมรับผิดทุกประการ</div>
   <div class="ind">จึงเรียนมาเพื่อกรุณาพิจารณา</div>
   <div class="c">ควรมิควรแล้วแต่จะกรุณา</div>
-  <div class="sg">นชท. <?= f('s_name', '50mm', '', 'name') ?><br>( <?= f('s_name2', '48mm', '', 'name') ?> )</div>
-  <div class="c">ทราบ</div><?= sig('a') ?>
+  <?= me() ?>
+  <div class="ack">ทราบ</div><?= sig('a') ?>
 </div></form>
 
 <!-- ===== กนร.๐๓ รายงานชี้แจง ===== -->
 <form class="form" id="f03"><div class="sheet">
   <div class="no">กนร.๐๓</div>
   <?= top('รายงานชี้แจง') ?>
-  <div class="ind">เนื่องด้วยกระผม/ดิฉัน <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> ภาค <?= f('phase', '22mm') ?></div>
-  <div>รหัสประจำตัว <?= f('code', '28mm') ?> ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> ขออนุญาตชี้แจง</div>
-  <div>ดังนี้ <?= f('d1', '125mm') ?></div>
+  <div class="ln ind">เนื่องด้วยกระผม/ดิฉัน <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> ภาค <?= f('phase', '22mm') ?></div>
+  <div class="ln">รหัสประจำตัว <?= f('code', '28mm') ?> ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> ขออนุญาตชี้แจง</div>
+  <div class="ln">ดังนี้ <?= f('d1', '125mm') ?></div>
   <input class="f w l" name="d2"><input class="f w l" name="d3"><input class="f w l" name="d4">
-  <div>ถูกตรวจพบโดย <?= f('by', '58mm') ?> เมื่อเวลา <?= f('time', '18mm') ?> ของวันที่ <?= f('on', '40mm') ?></div>
+  <div class="ln">ถูกตรวจพบโดย <?= f('by', '58mm') ?> เมื่อเวลา <?= f('time', '18mm') ?> ของวันที่ <?= f('on', '40mm') ?></div>
   <div>กระผม/ดิฉัน ขอรับรองว่าเป็นความจริงทุกประการ</div>
   <div class="ind">จึงเรียนมาเพื่อกรุณาพิจารณา</div>
   <div class="c">ควรมิควรแล้วแต่จะกรุณา</div>
-  <div class="sg">นชท. <?= f('s_name', '50mm', '', 'name') ?><br>( <?= f('s_name2', '48mm', '', 'name') ?> )</div>
-  <div class="c">ทราบ</div><?= sig('a') ?>
+  <?= me() ?>
+  <div class="ack">ทราบ</div><?= sig('a') ?>
 </div></form>
 
 <!-- ===== กนร.๐๔ แต่งกายชุดวอร์ม ===== -->
@@ -203,15 +219,15 @@ td,th{border:1px solid #000;padding:2px 3px;text-align:center}td .f{width:100%;b
   <div class="no">กนร.๐๔</div>
   <div class="ttl">ใบขออนุญาตแต่งกายชุดวอร์ม</div>
   <?= top('ขออนุญาตแต่งกายชุดวอร์ม') ?>
-  <div class="ind">เนื่องด้วยกระผม <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?></div>
-  <div>รหัสประจำตัว <?= f('code', '28mm') ?> ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> มีความประสงค์</div>
-  <div>ขออนุญาตแต่งกายชุดวอร์มในห้วง <?= f('period', '45mm') ?> ของวันที่ <?= f('from', '38mm') ?></div>
-  <div>ถึงวันที่ <?= f('until', '38mm') ?> เนื่องจาก <?= f('d1', '80mm') ?></div>
+  <div class="ln ind">เนื่องด้วยกระผม <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?></div>
+  <div class="ln">รหัสประจำตัว <?= f('code', '28mm') ?> ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> มีความประสงค์</div>
+  <div class="ln">ขออนุญาตแต่งกายชุดวอร์มในห้วง <?= f('period', '45mm') ?> ของวันที่ <?= f('from', '38mm') ?></div>
+  <div class="ln">ถึงวันที่ <?= f('until', '38mm') ?> เนื่องจาก <?= f('d1', '80mm') ?></div>
   <input class="f w l" name="d2"><input class="f w l" name="d3">
   <div class="ind">จึงเรียนมาเพื่อกรุณาพิจารณา</div>
   <div class="c">ควรมิควรแล้วแต่จะกรุณา</div>
-  <div class="sg">นชท. <?= f('s_name', '50mm', '', 'name') ?><br>( <?= f('s_name2', '48mm', '', 'name') ?> )</div>
-  <div class="c">- อนุมัติ</div><?= sig('a') ?>
+  <?= me() ?>
+  <div class="ack">- อนุมัติ</div><?= sig('a') ?>
 </div></form>
 
 <!-- ===== กนร.๐๕ เปลี่ยนเวรรักษาการณ์ ===== -->
@@ -219,20 +235,20 @@ td,th{border:1px solid #000;padding:2px 3px;text-align:center}td .f{width:100%;b
   <div class="no">กนร.๐๕</div>
   <div class="ttl">ใบขออนุญาตเปลี่ยนเวรรักษาการณ์</div>
   <?= top('ขออนุญาตเปลี่ยนเวรรักษาการณ์') ?>
-  <div class="ind">กระผม <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> รหัสประจำตัว <?= f('code', '28mm') ?></div>
-  <div>ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> ปฏิบัติหน้าที่เวรรักษาการณ์</div>
-  <div>ประจำวันที่ <?= f('duty_date', '38mm') ?> แต่ในวันดังกล่าว กระผมไม่สามารถปฏิบัติหน้าที่เวรรักษาการณ์ได้</div>
-  <div>เนื่องจาก <?= f('d1', '125mm') ?></div>
+  <div class="ln ind">กระผม <?= f('name', '62mm') ?> ชั้นปีที่ <?= f('class_year', '12mm') ?> รหัสประจำตัว <?= f('code', '28mm') ?></div>
+  <div class="ln">ตอนเรียน/สาขาวิชาช่าง <?= f('trade', '50mm') ?> ปฏิบัติหน้าที่เวรรักษาการณ์</div>
+  <div class="ln">ประจำวันที่ <?= f('duty_date', '38mm') ?> แต่ในวันดังกล่าว กระผมไม่สามารถปฏิบัติหน้าที่เวรรักษาการณ์ได้</div>
+  <div class="ln">เนื่องจาก <?= f('d1', '125mm') ?></div>
   <input class="f w l" name="d2">
-  <div>จึงขออนุญาตให้ นชท. <?= f('sub_name', '60mm') ?> รหัสประจำตัว <?= f('sub_code', '28mm') ?></div>
-  <div>ปฏิบัติหน้าที่แทนกระผม และกระผมจะปฏิบัติหน้าที่เวรรักษาการณ์ ประจำวันที่ <?= f('back_date', '38mm') ?></div>
-  <div>แทน นชท. <?= f('sub_name2', '60mm', '', 'sub_name') ?> ต่อไป</div>
+  <div class="ln">จึงขออนุญาตให้ นชท. <?= f('sub_name', '60mm') ?> รหัสประจำตัว <?= f('sub_code', '28mm') ?></div>
+  <div class="ln">ปฏิบัติหน้าที่แทนกระผม และกระผมจะปฏิบัติหน้าที่เวรรักษาการณ์ ประจำวันที่ <?= f('back_date', '38mm') ?></div>
+  <div class="ln">แทน นชท. <?= f('sub_name2', '60mm', '', 'sub_name') ?> ต่อไป</div>
   <div class="ind">จึงเรียนมาเพื่อทราบและดำเนินการต่อไป</div>
   <div class="c">ควรมิควรแล้วแต่กรุณา</div>
-  <div class="sg">นชท. <?= f('s_name', '50mm', '', 'name') ?><br>( <?= f('s_name2', '48mm', '', 'name') ?> )</div>
-  <div class="sg">นชท. <?= f('t_name', '50mm', '', 'sub_name') ?><br>( <?= f('t_name2', '48mm', '', 'sub_name') ?> )</div>
+  <?= me() ?>
+  <?= me('t', 'sub_name') ?>
   <div>เพื่อกรุณาพิจารณาต่อไป<br><?= ck('ok_yes') ?>อนุญาต<br><?= ck('ok_no') ?>ไม่อนุญาต</div>
-  <div style="display:flex;justify-content:space-between"><?= sig('a') ?><div><div class="c">ทราบ</div><?= sig('b') ?><div class="c">นายทหารเวร กรมนักเรียน</div></div></div>
+  <div class="two"><?= sig('a') ?><div class="sg"><div>ทราบ</div><?= ln('(ลงชื่อ)' . f('b_n', '40mm')) . ln('(' . f('b_n2', '40mm', '', 'b_n') . ')', 'in') ?><div class="c">นายทหารเวร กรมนักเรียน</div><?= ln(f('b_d', '12mm') . '/' . f('b_m', '16mm') . '/' . f('b_y', '12mm'), 'in') ?></div></div>
 </div></form>
 
 <script>
