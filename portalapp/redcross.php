@@ -74,7 +74,7 @@ $count = []; $names = []; $mine = [];
 foreach (q('SELECT r.student_code, r.duty_date, s.first_name, s.last_name FROM redcross_signups r LEFT JOIN students s ON s.student_code = r.student_code ORDER BY r.created_at, r.id') as $r) {
     $k = $r['duty_date'];
     $count[$k] = ($count[$k] ?? 0) + 1;
-    $names[$k][] = $r['student_code'] . ' ' . $r['first_name'] . ' ' . $r['last_name'];
+    $names[$k][] = ['code' => $r['student_code'], 'name' => "{$r['first_name']} {$r['last_name']}"];
     if ($r['student_code'] === $code) $mine[$k] = true;
 }
 ?>
@@ -85,36 +85,48 @@ foreach (q('SELECT r.student_code, r.duty_date, s.first_name, s.last_name FROM r
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ลงทะเบียนงานกาชาด 2570</title>
 <style>
-:root{--p:#5b2a86;--bg:#f5f2f9;--card:#fff;--ink:#241b2e;--line:#ddd3e8;--red:#c62839}
+:root{--p:#5b2a86;--soft:#efe8f7;--bg:#f6f4fa;--card:#fff;--ink:#241b2e;--mute:#6f647c;--line:#e4dcee;--red:#b4232f}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 'Sarabun',system-ui,sans-serif}
-header{background:var(--p);color:#fff;padding:14px 16px}
-header a{color:#fff;text-decoration:none;margin-right:10px}
-h1{display:inline;font-size:19px}
-main{max-width:520px;margin:auto;padding:16px}
-.box,details{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:10px}
-label{display:block;font-weight:700;margin:8px 0 4px}
-input,select,button{width:100%;font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line)}
-input{background:var(--bg)}
-button{background:var(--p);color:#fff;border:0;margin-top:12px;font-weight:700}
-button.x{background:#fff;color:var(--red);border:1px solid var(--red)}
-.msg{border-left:5px solid var(--p)}
-summary{display:flex;justify-content:space-between;gap:8px}
-.left{font-weight:700;color:var(--p)}
-.full{color:var(--red)}
-ol{margin:8px 0 0;padding-left:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 'Sarabun',system-ui,sans-serif}
+header{background:var(--p);color:#fff;padding:18px 16px 40px;border-radius:0 0 22px 22px}
+header div,main{max-width:560px;margin:auto}
+header a{color:#fff;text-decoration:none;font-size:14px}
+h1{font-size:21px;margin:8px 0 0}
+header p{margin:2px 0 0;opacity:.85}
+main{padding:0 14px 28px}
+.box{background:var(--card);border-radius:14px;padding:16px;margin-top:-24px;box-shadow:0 6px 18px rgba(64,30,100,.12)}
+.msg{background:var(--soft);border-radius:10px;padding:10px 12px;margin-bottom:12px;font-weight:700}
+.who{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:0 0 12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.who dt{color:var(--mute)}.who dd{margin:0;font-weight:700}
+label{display:block;font-weight:700;margin-bottom:6px}
+select,button{font:inherit;border-radius:10px}
+select{width:100%;padding:11px;border:1px solid var(--line);background:#fff;color:var(--ink)}
+.go{width:100%;padding:12px;margin-top:10px;background:var(--p);color:#fff;border:0;font-weight:700}
+h2{font-size:17px;margin:24px 2px 10px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:10px;overflow:hidden}
+h3{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:0;padding:10px 12px;background:var(--soft);font-size:15px}
+.tag{background:var(--p);color:#fff;border-radius:99px;padding:2px 10px;font-size:13px;white-space:nowrap}
+.tag.full{background:var(--red)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:7px 8px;text-align:left;border-top:1px solid var(--line)}
+th{color:var(--mute);font-weight:600}
+th:first-child,td:first-child{width:40px;text-align:center}
+tr.me{background:#fbf6d9}
+.x{background:none;border:1px solid var(--red);color:var(--red);font-size:12px;padding:1px 8px;float:right}
+.empty{margin:0;padding:8px 12px;color:var(--mute);font-size:13px}
 </style>
 </head>
 <body>
-<header><a href="main.php" aria-label="กลับหน้าหลัก">‹</a><h1>ภารกิจงานกาชาด 2570</h1></header>
+<header><div><a href="main.php">‹ หน้าหลัก</a><h1>ภารกิจงานกาชาด 2570</h1><p>18–31 มกราคม 2570 · นชท. ชั้นปีที่ 1</p></div></header>
 <main>
-<?php if ($msg): ?><div class="box msg" role="status"><?= h($msg) ?></div><?php endif ?>
 <form method="post" class="box">
   <input type="hidden" name="token" value="<?= h($_SESSION['rc_token']) ?>">
-  <label>ชื่อ–นามสกุล / เลขประจำตัว</label>
-  <input readonly value="<?= h("$name / $code") ?>">
-  <label>หมวด / ร้อย / กองพัน</label>
-  <input readonly value="<?= h("หมวด {$me['platoon']} / ร้อย {$me['company']} / พัน {$me['battalion']}") ?>">
+  <?php if ($msg): ?><div class="msg" role="status"><?= h($msg) ?></div><?php endif ?>
+  <dl class="who">
+    <dt>ชื่อ</dt><dd><?= h($name) ?></dd>
+    <dt>เลขประจำตัว</dt><dd><?= h($code) ?></dd>
+    <dt>สังกัด</dt><dd><?= h("หมวด {$me['platoon']} ร้อย {$me['company']} พัน {$me['battalion']}") ?></dd>
+  </dl>
   <label for="date">วันที่ปฏิบัติภารกิจ</label>
   <select id="date" name="date" required>
     <option value="">เลือกวันที่</option>
@@ -122,23 +134,33 @@ ol{margin:8px 0 0;padding-left:24px}
     <option value="<?= $k ?>" <?= (!$left || isset($mine[$k])) ? 'disabled' : '' ?>><?= h($d['label']) ?> · <?= isset($mine[$k]) ? 'ลงแล้ว' : ($left ? "เหลือ $left" : 'เต็ม') ?></option>
     <?php endforeach ?>
   </select>
-  <button>ลงทะเบียน</button>
+  <button class="go">ลงทะเบียน</button>
 </form>
 
-<h2>ยอดคงเหลือ (ปี 1)</h2>
-<?php foreach ($days as $k => $d): $used = $count[$k] ?? 0; $left = max(0, $d['cap'] - $used); ?>
-<details>
-  <summary><span><?= h($d['label']) ?><?= isset($mine[$k]) ? ' ✓' : '' ?></span>
-  <span class="left <?= $left ? '' : 'full' ?>"><?= $left ? "เหลือ $left/{$d['cap']}" : 'เต็ม' ?></span></summary>
-  <ol><?php foreach ($names[$k] ?? [] as $n): ?><li><?= h($n) ?></li><?php endforeach ?></ol>
-  <?php if (isset($mine[$k])): ?>
-  <form method="post">
-    <input type="hidden" name="token" value="<?= h($_SESSION['rc_token']) ?>">
-    <input type="hidden" name="date" value="<?= $k ?>">
-    <button class="x" name="action" value="cancel">ยกเลิกการลงวันนี้</button>
-  </form>
+<?php $i = 0; foreach ($days as $k => $d): $list = $names[$k] ?? []; $left = max(0, $d['cap'] - count($list)); ?>
+<?php if ($i % 7 === 0): ?><h2>สัปดาห์ที่ <?= $i / 7 + 1 ?></h2><?php endif; $i++; ?>
+<section>
+  <h3><span><?= h($d['label']) ?></span><span class="tag <?= $left ? '' : 'full' ?>"><?= $left ? "เหลือ $left จาก {$d['cap']}" : 'เต็ม' ?></span></h3>
+  <?php if (!$list): ?><p class="empty">ยังไม่มีผู้ลงทะเบียน</p><?php else: ?>
+  <table>
+    <tr><th>ที่</th><th>เลขประจำตัว</th><th>ชื่อ–นามสกุล</th></tr>
+    <?php foreach ($list as $no => $p): $own = $p['code'] === $code; ?>
+    <tr<?= $own ? ' class="me"' : '' ?>>
+      <td><?= $no + 1 ?></td><td><?= h($p['code']) ?></td>
+      <td><?= h($p['name']) ?>
+      <?php if ($own): ?>
+        <form method="post">
+          <input type="hidden" name="token" value="<?= h($_SESSION['rc_token']) ?>">
+          <input type="hidden" name="date" value="<?= $k ?>">
+          <button class="x" name="action" value="cancel">ยกเลิก</button>
+        </form>
+      <?php endif ?>
+      </td>
+    </tr>
+    <?php endforeach ?>
+  </table>
   <?php endif ?>
-</details>
+</section>
 <?php endforeach ?>
 </main>
 </body>
