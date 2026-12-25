@@ -512,7 +512,7 @@ $next_month = date('Y-m', strtotime($first_day_of_month . ' +1 month'));
           <i class="fas fa-chevron-right"></i>
         </a>
       </div>
-
+<?php include 'duty_roster.php'; ?>
       <section class="fade-in-up delay-4">
         <div class="section-title"><h2>ตารางปฏิบัติหน้าที่</h2></div>
 
