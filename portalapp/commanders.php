@@ -103,7 +103,8 @@ function photo_index(): array
         $name = pathinfo($f, PATHINFO_FILENAME);
         if (!isset($idx[$name]) || $rank[$ext] < $idx[$name][0]) $idx[$name] = [$rank[$ext], $f];
     }
-    return array_map(fn($v) => $v[1], $idx);
+        $idx = array_map(fn($v) => $v[1], $idx);
+    return $idx;
 }
 
 /** หารูปจาก "ชื่อ นามสกุล.jpg|png|webp" ใน PHOTO_DIR (คืนชื่อไฟล์ หรือ '' ถ้าไม่มี) */
