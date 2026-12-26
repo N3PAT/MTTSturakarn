@@ -229,8 +229,9 @@ header('Cache-Control: no-cache, no-store, must-revalidate');
   </header>
 
   <main id="main"></main>
+    <?php include 'fitness_ai.php'; ?>
 <?php include 'fitness_bmi.php'; ?>
-<?php include 'fitness_ai.php'; ?>
+
   <nav class="nav" aria-label="เมนูหลัก">
     <a href="main.php"><i class="fas fa-home"></i><span>หน้าหลัก</span></a>
     <a href="fitness.php" class="active"><i class="fas fa-person-running"></i><span>สมรรถภาพ</span></a>
