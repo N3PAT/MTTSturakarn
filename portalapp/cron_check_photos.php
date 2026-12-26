@@ -7,10 +7,10 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/photo_config.php';
 
 // ป้องกันคนอื่นแอบเรียกไฟล์นี้ทาง HTTP เว้นแต่จะมี Secret Key ตรงกัน
-$cron_secret = 'tXwaV/thNEFhSVQ9/d/4scXFeLFcP4CFMy6phyhooqQ=';
+$cron_secret = (string)getenv('CRON_SECRET');
 if (php_sapi_name() !== 'cli') {
     $provided_key = $_GET['key'] ?? '';
-    if (!hash_equals($cron_secret, $provided_key)) {
+    if ($cron_secret === '' || !hash_equals($cron_secret, $provided_key)) {
         http_response_code(403);
         die('Unauthorized Access');
     }
