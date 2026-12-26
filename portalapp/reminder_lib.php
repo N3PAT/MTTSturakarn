@@ -55,9 +55,8 @@ function nc_vote_state(mysqli $db, string $code): array
     $target = nc_vote_target($db);
 
     if ($target) {
-        $rows = nc_db_all($db,
-            "SELECT COUNT(*) AS c FROM weekly_votes WHERE student_code = ? AND vote_date = ?",
-            'ss', [$code, $target]);
+        require_once __DIR__ . '/vote_pending.php';
+        return [!isset(vote_pending_codes($db, $target)[trim($code)]), $target];
     } else {
         $rows = nc_db_all($db,
             "SELECT COUNT(*) AS c FROM weekly_votes
@@ -235,12 +234,11 @@ function nc_run_reminders(mysqli $db): array
         // --- โหวต: คนที่มี subscription แต่ยังไม่มีแถวใน weekly_votes ของวันกำหนดกลับ ---
         $target = nc_vote_target($db);
         if ($target) {
-            $rows = nc_db_all($db,
-                "SELECT DISTINCT p.student_id FROM push_subscriptions p
-                 WHERE p.student_id <> ''
-                   AND NOT EXISTS (SELECT 1 FROM weekly_votes v
-                                   WHERE v.student_code = p.student_id AND v.vote_date = ?)",
-                's', [$target]);
+            require_once __DIR__ . '/vote_pending.php';
+            $pending = vote_pending_codes($db, $target);
+            $rows = array_filter(
+                nc_db_all($db, "SELECT DISTINCT student_id FROM push_subscriptions WHERE student_id <> ''"),
+                fn($r) => isset($pending[trim((string)$r['student_id'])]));
             foreach ($rows as $r) {
                 if ($budget <= 0) break;
                 $code = (string)$r['student_id'];
