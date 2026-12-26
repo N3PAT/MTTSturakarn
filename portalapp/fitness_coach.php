@@ -15,7 +15,7 @@ if (!$tested) return;
   .coach-note{margin-top:8px;font-size:.68rem;color:var(--mute);line-height:1.5}
 </style>
 
-<div class="label">ผู้ช่วยฝึก</div>
+<div class="label">Ai ช่วยพัฒนา</div>
 <section class="card chart-card">
   <h3><i class="fas fa-robot"></i> ควรพัฒนายังไง</h3>
   <div class="coach-btns" id="coachBtns"></div>
