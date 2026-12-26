@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__ . '/auth_guard.php';
 require_once 'db.php'; // ไฟล์สำหรับเชื่อมต่อฐานข้อมูล
 
 // ==========================================
@@ -7,6 +7,7 @@ require_once 'db.php'; // ไฟล์สำหรับเชื่อมต่
 // ==========================================
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {$json_data = file_get_contents('php://input');
     $data = json_decode($json_data, true);
+    if (!csrf_ok($_SERVER['HTTP_X_CSRF_TOKEN'] ?? '')) { http_response_code(400); exit('CSRF'); }
     
     if (isset($data['action']) &&$data['action'] === 'import_bmi') {
         header('Content-Type: application/json; charset=utf-8');
@@ -299,7 +300,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {$json_data = file_get_contents('php:
 
                     fetch('', {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
+                        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': '<?= $_SESSION['csrf_token'] ?>' },
                         body: JSON.stringify({
                             action: 'import_bmi',
                             term: termValue,
