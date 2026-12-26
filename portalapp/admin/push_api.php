@@ -48,7 +48,14 @@ try {
     // โหมด A: บันทึกการลงทะเบียนรับแจ้งเตือนจากหน้าเว็บ PWA (ไม่ต้องใช้ X-API-KEY)
     // ==================================================================
     if ($action === 'subscribe') {
-        $studentId = trim((string)($inputData['student_id'] ?? ''));
+        if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+        $studentId = (string)($_SESSION['student_code'] ?? '');
+        session_write_close();
+        if ($studentId === '') {
+            http_response_code(401);
+            echo json_encode(['success' => false, 'message' => 'กรุณาเข้าสู่ระบบ'], JSON_UNESCAPED_UNICODE);
+            exit;
+        }
         $endpoint  = trim((string)($inputData['endpoint'] ?? ''));
         $p256dh    = trim((string)($inputData['p256dh'] ?? ''));
         $authKey   = trim((string)($inputData['auth'] ?? ''));
@@ -86,30 +93,25 @@ try {
     // ==================================================================
     // โหมด B: ยิง Push Notification (ตรวจสอบ X-API-KEY ก่อนส่ง)
     // ==================================================================
-    define('SECRET_API_KEY', getenv('API_SECRET_KEY') ?: 'N4tthap41!nwza');
-    $fallbackKey = 'w86Ccb6pIc6w6EMWun3uVj9zfDe0Q-44hA2asE_RUSs';
+    if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+// อนุญาต: แอดมินที่ล็อกอิน (ส่งจากหน้าเว็บเรา) หรือระบบภายนอกที่มี API_SECRET_KEY
+$apiKey   = (string)getenv('API_SECRET_KEY');
+$isAdmin  = !empty($_SESSION['admin_id']) && ($_SERVER['HTTP_X_MTTS_ADMIN'] ?? '') === '1';
+$hasKey   = $apiKey !== '' && hash_equals($apiKey, (string)($_SERVER['HTTP_X_API_KEY'] ?? ''));
+session_write_close();
+if (!$isAdmin && !$hasKey) {
+    http_response_code(401);
+    echo json_encode(['success' => false, 'message' => 'Unauthorized: สิทธิ์ไม่ถูกต้อง'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
 
-    $providedKey = '';
-    if (isset($_SERVER['HTTP_X_API_KEY'])) {
-        $providedKey = $_SERVER['HTTP_X_API_KEY'];
-    } elseif (function_exists('getallheaders')) {
-        foreach (getallheaders() as $key => $value) {
-            if (strtolower($key) === 'x-api-key') {
-                $providedKey = $value;
-                break;
-            }
-        }
-    }
-
-    if (empty($providedKey) || ($providedKey !== SECRET_API_KEY && $providedKey !== $fallbackKey)) {
-        http_response_code(401);
-        echo json_encode(['success' => false, 'message' => 'Unauthorized: สิทธิ์ไม่ถูกต้อง'], JSON_UNESCAPED_UNICODE);
-        exit;
-    }
-
-    $vapidSubject = getenv('VAPID_SUBJECT') ?: 'mailto:natthapatinsangchan@gmail.com';
-    $publicKey    = getenv('VAPID_PUBLIC_KEY') ?: 'BDcVYH88lfTwHxM-yyzWmQzIc6_orJpWxXr156VsSppe-srH4z1gYGz0W6z9I67JHkBkcnnbrwqoLuBZLAzC7HA';
-    $privateKey   = getenv('VAPID_PRIVATE_KEY') ?: 'w86Ccb6pIc6w6EMWun3uVj9zfDe0Q-44hA2asE_RUSs';
+    require_once __DIR__ . '/../push_config.php';
+if (PUSH_VAPID_PUBLIC === '' || PUSH_VAPID_PRIVATE === '') {
+    throw new Exception('ยังไม่ได้ตั้งค่า VAPID ใน Environment');
+}
+$vapidSubject = PUSH_VAPID_SUBJECT;
+$publicKey    = PUSH_VAPID_PUBLIC;
+$privateKey   = PUSH_VAPID_PRIVATE;
 
     $webPush = new WebPush([
         'VAPID' => [
