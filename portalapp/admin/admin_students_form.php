@@ -1,9 +1,7 @@
 <?php
-session_start();
+require_once __DIR__ . '/auth_guard.php';
 require_once 'db.php';
 
-// สมมติว่าตรวจสอบสิทธิ์ Admin แล้ว
-// if (empty($_SESSION['admin_id'])) { header("Location: admin_login.php"); exit(); }
 
 $id = isset($_GET['id']) ? intval($_GET['id']) : 0;
 $is_edit = $id > 0;
@@ -29,6 +27,7 @@ if ($is_edit) {
 
 // จัดการเมื่อกดปุ่มบันทึก (Submit Form)
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    if (!csrf_ok($_POST['csrf_token'] ?? '')) { http_response_code(400); exit('CSRF'); }
     $student_code = trim($_POST['student_code']);
     $id_card      = trim($_POST['id_card']);
     $prefix       = trim($_POST['prefix']);
@@ -124,6 +123,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
 
     <form method="POST" class="form-container fade-in-up">
+      <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
       <?php if(isset($error)): ?>
         <div style="background: #fef2f2; color: #ef4444; padding: 10px; border-radius: 8px; margin-bottom: 15px; font-size: 0.85rem;">
           <?= htmlspecialchars($error) ?>
