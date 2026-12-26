@@ -22,28 +22,15 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 // ------------------------------------------------------------------
 // 2. ความปลอดภัยขั้นที่ 2: ตรวจสอบ Security Secret Key (X-API-KEY)
 // ------------------------------------------------------------------
-define('SECRET_API_KEY', getenv('API_SECRET_KEY') ?: 'N4tthap41!nwza');
-
-$providedKey = '';
-if (isset($_SERVER['HTTP_X_API_KEY'])) {
-    $providedKey = $_SERVER['HTTP_X_API_KEY'];
-} elseif (function_exists('getallheaders')) {
-    $headers = getallheaders();
-    foreach ($headers as $key => $value) {
-        if (strtolower($key) === 'x-api-key') {
-            $providedKey = $value;
-            break;
-        }
-    }
-}
-
-$fallbackKey = 'w86Ccb6pIc6w6EMWun3uVj9zfDe0Q-44hA2asE_RUSs';
-if (empty($providedKey) || ($providedKey !== SECRET_API_KEY && $providedKey !== $fallbackKey)) {
+if (session_status() !== PHP_SESSION_ACTIVE) session_start();
+// อนุญาต: แอดมินที่ล็อกอิน (ส่งจากหน้าเว็บเรา) หรือระบบภายนอกที่มี API_SECRET_KEY
+$apiKey   = (string)getenv('API_SECRET_KEY');
+$isAdmin  = !empty($_SESSION['admin_id']) && ($_SERVER['HTTP_X_MTTS_ADMIN'] ?? '') === '1';
+$hasKey   = $apiKey !== '' && hash_equals($apiKey, (string)($_SERVER['HTTP_X_API_KEY'] ?? ''));
+session_write_close();
+if (!$isAdmin && !$hasKey) {
     http_response_code(401);
-    echo json_encode([
-        'success' => false,
-        'message' => 'Unauthorized: สิทธิ์ไม่ถูกต้อง ไม่อนุญาตให้ส่งข้อความ'
-    ], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['success' => false, 'message' => 'Unauthorized: สิทธิ์ไม่ถูกต้อง'], JSON_UNESCAPED_UNICODE);
     exit;
 }
 
@@ -85,9 +72,15 @@ use Minishlink\WebPush\Subscription;
 // ------------------------------------------------------------------
 // 5. ตั้งค่า VAPID Keys
 // ------------------------------------------------------------------
-$vapidSubject = getenv('VAPID_SUBJECT') ?: 'mailto:natthapatinsangchan@gmail.com';
-$publicKey    = getenv('VAPID_PUBLIC_KEY') ?: 'BDcVYH88lfTwHxM-yyzWmQzIc6_orJpWxXr156VsSppe-srH4z1gYGz0W6z9I67JHkBkcnnbrwqoLuBZLAzC7HA';
-$privateKey   = getenv('VAPID_PRIVATE_KEY') ?: 'w86Ccb6pIc6w6EMWun3uVj9zfDe0Q-44hA2asE_RUSs';
+require_once __DIR__ . '/../push_config.php';
+if (PUSH_VAPID_PUBLIC === '' || PUSH_VAPID_PRIVATE === '') {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'message' => 'ยังไม่ได้ตั้งค่า VAPID ใน Environment'], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+$vapidSubject = PUSH_VAPID_SUBJECT;
+$publicKey    = PUSH_VAPID_PUBLIC;
+$privateKey   = PUSH_VAPID_PRIVATE;
 
 if (empty($publicKey) || empty($privateKey)) {
     http_response_code(500);
@@ -106,7 +99,7 @@ $auth = [
 /**
  * บันทึกแจ้งเตือนลงตาราง app_notifications เพื่อให้แอป Android (NotificationSyncWorker) ดึงไปแสดง
  */
-function queueAndroidDeviceNotifications(mysqli $conn, ?string $studentId, string $title, string $body, string $url): int
+function queueAndroidDeviceNotifications(mysqli $conn, ?array $onlyIds, string $title, string $body, string $url): int
 {
     $inserted = 0;
 
@@ -122,24 +115,11 @@ function queueAndroidDeviceNotifications(mysqli $conn, ?string $studentId, strin
     }
 
     $targetStudentIds = [];
-
-    if (!empty($studentId)) {
-        $devStmt = $conn->prepare("SELECT DISTINCT student_id FROM android_devices WHERE student_id = ? AND student_id IS NOT NULL AND student_id != ''");
-        if ($devStmt) {
-            $devStmt->bind_param("s", $studentId);
-            $devStmt->execute();
-            $devRes = $devStmt->get_result();
-            while ($r = $devRes->fetch_assoc()) {
-                $targetStudentIds[] = (string)$r['student_id'];
-            }
-            $devStmt->close();
-        }
-    } else {
-        $devRes = $conn->query("SELECT DISTINCT student_id FROM android_devices WHERE student_id IS NOT NULL AND student_id != ''");
-        if ($devRes) {
-            while ($r = $devRes->fetch_assoc()) {
-                $targetStudentIds[] = (string)$r['student_id'];
-            }
+    $devRes = $conn->query("SELECT DISTINCT student_id FROM android_devices WHERE student_id IS NOT NULL AND student_id != ''");
+    while ($r = $devRes->fetch_assoc()) {
+        $sid = trim((string)$r['student_id']);
+        if ($onlyIds === null || isset($onlyIds[$sid])) {
+            $targetStudentIds[] = $sid;
         }
     }
 
@@ -174,23 +154,35 @@ try {
     $rawDate    = isset($inputData['target_date']) ? (string)$inputData['target_date'] : date('d/m/Y');
     $targetDate = htmlspecialchars(strip_tags($rawDate), ENT_QUOTES, 'UTF-8');
 
+    // แจ้งเตือน "ยังไม่ได้ทำรายการ" (ไม่ได้กำหนดหัวข้อ/ข้อความเอง) ส่งเฉพาะคนที่ยังค้างจริง
+    $isReminder = !isset($inputData['title']) && !isset($inputData['body']);
+    $onlyIds    = null; // null = ทุกคน (ใช้กับประกาศที่กำหนดข้อความเอง)
+    if ($isReminder) {
+        require_once __DIR__ . '/../vote_pending.php';
+        $voteDate   = vote_window($conn)['target_date'];
+        $targetDate = date('d/m/Y', strtotime($voteDate));
+        $onlyIds    = vote_pending_codes($conn, $voteDate);
+    }
+    if (!empty($studentId)) {
+        $onlyIds = ($onlyIds === null || isset($onlyIds[$studentId])) ? [$studentId => true] : [];
+    }
+    if ($onlyIds === []) {
+        echo json_encode(['success' => true, 'sent_count' => 0, 'pending_count' => 0, 'android_queued' => 0,
+            'message' => 'ไม่มีผู้ค้างรายการ'], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
     $title = isset($inputData['title']) ? (string)$inputData['title'] : 'ประกาศ: ยังไม่ได้ทำรายการ';
     $body  = isset($inputData['body']) ? (string)$inputData['body'] : "ระบบตรวจสอบพบว่าคุณยังไม่ได้ทำรายการประจำวันที่ {$targetDate}\n\nกรุณาเข้าสู่ระบบเพื่อดำเนินการให้เรียบร้อย";
     $url   = isset($inputData['url']) ? (string)$inputData['url'] : '/portalapp/main.php';
 
     // บันทึกแจ้งเตือนสำหรับเครื่อง Android ในตาราง app_notifications ก่อน
-    $androidQueuedCount = queueAndroidDeviceNotifications($conn, $studentId, $title, $body, $url);
+    $androidQueuedCount = queueAndroidDeviceNotifications($conn, $onlyIds, $title, $body, $url);
 
     // ------------------------------------------------------------------
     // 7. ดึงข้อมูลผู้รับแจ้งเตือนจากตาราง push_subscriptions (Web Push)
     // ------------------------------------------------------------------
-    if (!empty($studentId)) {
-        $stmt = $conn->prepare("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE student_id = ?");
-        $stmt->bind_param("s", $studentId);
-    } else {
-        $stmt = $conn->prepare("SELECT id, endpoint, p256dh, auth FROM push_subscriptions");
-    }
-
+    $stmt = $conn->prepare("SELECT id, student_id, endpoint, p256dh, auth FROM push_subscriptions");
     $stmt->execute();
     $result = $stmt->get_result();
 
@@ -227,6 +219,9 @@ try {
         $queuedCount = 0;
 
         while ($row = $result->fetch_assoc()) {
+            if ($onlyIds !== null && !isset($onlyIds[trim((string)$row['student_id'])])) {
+                continue;
+            }
             try {
                 $subscription = Subscription::create([
                     'endpoint'  => $row['endpoint'],
@@ -275,7 +270,7 @@ try {
     }
     $stmt->close();
 
-    if ($sentCount === 0 && $androidQueuedCount === 0) {
+    if ($sentCount === 0 && $androidQueuedCount === 0 && !$isReminder) {
         echo json_encode([
             'success' => false,
             'sent_count' => 0,
@@ -288,6 +283,7 @@ try {
 
     echo json_encode([
         'success' => true,
+        'pending_count' => $onlyIds === null ? null : count($onlyIds),
         'sent_count' => $sentCount,
         'android_queued' => $androidQueuedCount,
         'skipped_count' => $skippedCount,
