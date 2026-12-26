@@ -4,16 +4,64 @@
  *   include จาก fitness.php = แสดงปุ่ม / เรียกตรงแบบ POST = ตอบ JSON
  * key อ่านจาก environment variable GEMINI_API_KEY เท่านั้น ห้ามเขียนลงในไฟล์
  */
-if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) { ?>
+if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) {
+    // เปลี่ยนเมื่อผลสอบหรือค่าเฉลี่ยเปลี่ยน ใช้ตรวจว่าคำตอบที่เก็บในเครื่องยังใช้ได้
+    $ai_ver = md5('v2' . ($student_code ?? '') . json_encode($rounds ?? [])); ?>
+<style>
+  .ai-go{width:100%;padding:12px;border:0;border-radius:14px;background:var(--primary);color:#fff;font:600 .9rem 'Prompt',sans-serif;cursor:pointer}
+  .ai-go:disabled{opacity:.6}
+  .ai-sum{font-size:.95rem;font-weight:600;line-height:1.6;margin-bottom:10px}
+  .ai-box{margin-top:8px;padding:12px 14px;border-radius:14px;background:#f6f7fb;font-size:.82rem;line-height:1.65}
+  .ai-box h4{font-size:.76rem;margin-bottom:4px;color:var(--primary)}
+  .ai-box.good{background:#ecfdf5}.ai-box.good h4{color:#047857}
+  .ai-box.fix{background:#fff7ed}.ai-box.fix h4{color:#c2410c}
+  .ai-box ul{padding-left:18px}
+  .ai-day{display:flex;gap:10px;padding:5px 0;border-top:1px solid #e8eaf2}
+  .ai-day:first-of-type{border-top:0}
+  .ai-day b{flex:none;width:64px}
+</style>
 <div class="label">วิเคราะห์สถิติด้วย AI</div>
 <section class="card chart-card">
-  <button type="button" id="aiBtn" style="width:100%;padding:12px;border:0;border-radius:14px;background:var(--primary);color:#fff;font:600 .9rem 'Prompt',sans-serif;cursor:pointer">ให้ AI วิเคราะห์สถิติของฉัน</button>
-  <div id="aiAns" aria-live="polite" style="margin-top:10px;font-size:.82rem;line-height:1.7;white-space:pre-line"></div>
+  <button type="button" id="aiBtn" class="ai-go">ให้ AI วิเคราะห์สถิติของฉัน</button>
+  <div id="aiAns" aria-live="polite"></div>
   <p style="margin-top:8px;font-size:.68rem;color:var(--mute)">AI อาจผิดพลาดได้ ให้ปรึกษาครูฝึกก่อนเพิ่มการฝึกหนัก</p>
 </section>
 <script>
 (function () {
+  var VER = '<?= $ai_ver ?>';
   var b = document.getElementById('aiBtn'), a = document.getElementById('aiAns');
+  function el(parent, tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    parent.appendChild(n);
+    return n;
+  }
+  function box(title, cls) {
+    var n = el(a, 'div', 'ai-box ' + (cls || ''));
+    el(n, 'h4', null, title);
+    return n;
+  }
+  function show(d) {
+    a.textContent = '';
+    el(a, 'div', 'ai-sum', d.summary);
+    el(box('จุดแข็ง', 'good'), 'div', null, d.strength);
+    el(box('ควรพัฒนา', 'fix'), 'div', null, d.improve);
+    var ul = el(box('เป้าครั้งหน้า'), 'ul');
+    (d.goals || []).forEach(function (g) { el(ul, 'li', null, g); });
+    var plan = box('แผน 1 สัปดาห์');
+    (d.plan || []).forEach(function (p) {
+      var row = el(plan, 'div', 'ai-day');
+      el(row, 'b', null, p.day);
+      el(row, 'span', null, p.task);
+    });
+    b.style.display = 'none';
+  }
+  try {
+    var saved = JSON.parse(localStorage.getItem('fitai'));
+    if (saved && saved.v === VER) show(saved.d);
+  } catch (e) {}
+
   b.addEventListener('click', function () {
     b.disabled = true;
     a.textContent = 'กำลังวิเคราะห์...';
@@ -23,8 +71,9 @@ if (realpath($_SERVER['SCRIPT_FILENAME']) !== __FILE__) { ?>
         catch (e) { return { error: 'เซิร์ฟเวอร์ตอบผิดรูปแบบ (HTTP ' + r.status + ') กรุณาแจ้งผู้ดูแล' }; }
       }); })
       .then(function (d) {
-        a.textContent = d.text || d.error;
-        if (d.text) b.style.display = 'none'; else b.disabled = false;
+        if (!d.data) { a.textContent = d.error; b.disabled = false; return; }
+        show(d.data);
+        try { localStorage.setItem('fitai', JSON.stringify({ v: VER, d: d.data })); } catch (e) {}
       })
       .catch(function () { a.textContent = 'เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง'; b.disabled = false; });
   });
@@ -93,13 +142,29 @@ try {
     $stats = $st->get_result()->fetch_all(MYSQLI_ASSOC);
     if (!$stats) reply(['error' => 'ยังไม่มีผลทดสอบให้วิเคราะห์']);
 
+    // ส่งเฉพาะ 2 ครั้งล่าสุดแบบย่อ เพื่อประหยัด token
+    $data_in = [];
+    foreach (array_slice($stats, -2) as $r) {
+        $row = ['round' => (int)$r['round_no'], 'rank' => $r['my_rank'] . '/' . $r['n'], 'total' => [(int)$r['total_score'], (float)$r['avg_total']]];
+        foreach (['pullup' => 'pullups', 'pushup' => 'pushups', 'situp' => 'situps', 'run' => 'run_sec'] as $k => $raw) {
+            $row[$k] = [(int)$r[$raw], (int)$r['score_' . $k], (float)$r['avg_' . $k]];
+        }
+        $data_in[] = $row;
+    }
+
     $model = getenv('GEMINI_MODEL') ?: 'gemini-3.5-flash-lite';
-    $prompt = "คุณเป็นโค้ชสมรรถภาพของนักเรียนช่างฝีมือทหาร (วัยรุ่น) วิเคราะห์สถิติ JSON ด้านล่าง "
-        . "คะแนนเต็มรายการละ 100 รวม 400, run_sec ยิ่งน้อยยิ่งดี "
-        . "ตอบภาษาไทยไม่เกิน 180 คำ ข้อความธรรมดา ไม่ใช้ markdown บอก: แนวโน้ม จุดแข็ง จุดที่ควรพัฒนา "
-        . "เป้าครั้งหน้าที่ทำได้จริง และแผนฝึก 1 สัปดาห์ที่ปลอดภัยมีวันพัก ใช้เฉพาะตัวเลขที่ให้มา\n"
-        . json_encode($stats);
+    $prompt = "โค้ชฟิตเนสของนักเรียนวัยรุ่น รายการ=[ผลดิบ,คะแนนเต็ม100,ค่าเฉลี่ยรุ่น] total=[ของฉัน,เฉลี่ย] เต็ม400 run คือวินาที ยิ่งน้อยยิ่งดี "
+        . "ตอบภาษาไทยง่ายๆ สั้น ให้กำลังใจ ใช้เฉพาะตัวเลขที่ให้: summary 1 ประโยค, strength และ improve อย่างละ 1 ประโยค, "
+        . "goals 2-3 ข้อสั้นๆ ที่ทำได้จริง (เวลาวิ่งเขียนเป็น นาที:วินาที), plan 7 วันมีวันพัก วันละไม่เกิน 12 คำ\n"
+        . json_encode($data_in);
     $hash = md5($model . $prompt);
+
+    $str = ['type' => 'STRING'];
+    $schema = ['type' => 'OBJECT', 'required' => ['summary', 'strength', 'improve', 'goals', 'plan'], 'properties' => [
+        'summary' => $str, 'strength' => $str, 'improve' => $str,
+        'goals' => ['type' => 'ARRAY', 'items' => $str],
+        'plan' => ['type' => 'ARRAY', 'items' => ['type' => 'OBJECT', 'required' => ['day', 'task'], 'properties' => ['day' => $str, 'task' => $str]]],
+    ]];
 
     // ใช้คำตอบเดิมถ้าสถิติไม่เปลี่ยน
     $conn->query('CREATE TABLE IF NOT EXISTS fitness_ai_cache (
@@ -109,7 +174,7 @@ try {
     $st = $conn->prepare('SELECT answer FROM fitness_ai_cache WHERE student_code = ? AND data_hash = ?');
     $st->bind_param('ss', $code, $hash);
     $st->execute();
-    if ($hit = $st->get_result()->fetch_assoc()) reply(['text' => $hit['answer']]);
+    if ($hit = $st->get_result()->fetch_assoc()) reply(['data' => json_decode($hit['answer'], true)]);
 
     $key = getenv('GEMINI_API_KEY');
     if (!$key) reply(['error' => 'ยังไม่ได้ตั้งค่า AI กรุณาแจ้งผู้ดูแล'], 500);
@@ -120,7 +185,10 @@ try {
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_TIMEOUT => 25,
         CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'x-goog-api-key: ' . $key],
-        CURLOPT_POSTFIELDS => json_encode(['contents' => [['parts' => [['text' => $prompt]]]]], JSON_UNESCAPED_UNICODE),
+        CURLOPT_POSTFIELDS => json_encode([
+            'contents' => [['parts' => [['text' => $prompt]]]],
+            'generationConfig' => ['responseMimeType' => 'application/json', 'responseSchema' => $schema, 'maxOutputTokens' => 2000],
+        ], JSON_UNESCAPED_UNICODE),
     ]);
     $res = curl_exec($ch);
     $status = curl_getinfo($ch, CURLINFO_HTTP_CODE);
@@ -128,7 +196,8 @@ try {
 
     $data = json_decode((string)$res, true);
     $text = trim(implode('', array_column($data['candidates'][0]['content']['parts'] ?? [], 'text')));
-    if ($status !== 200 || $text === '') {
+    $answer = json_decode($text, true);
+    if ($status !== 200 || empty($answer['summary'])) {
         error_log('fitness_ai HTTP ' . $status . ': ' . substr((string)$res, 0, 300));
         reply(['error' => 'AI ไม่พร้อมใช้งาน (รหัส ' . $status . ') ลองใหม่ภายหลัง'], 502);
     }
@@ -136,7 +205,7 @@ try {
     $st = $conn->prepare('REPLACE INTO fitness_ai_cache (student_code, data_hash, answer) VALUES (?, ?, ?)');
     $st->bind_param('sss', $code, $hash, $text);
     $st->execute();
-    reply(['text' => $text]);
+    reply(['data' => $answer]);
 } catch (Throwable $e) {
     error_log('fitness_ai: ' . $e->getMessage());
     reply(['error' => 'ระบบขัดข้อง (S2) ลองใหม่ภายหลัง'], 500);
