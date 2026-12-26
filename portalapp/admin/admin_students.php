@@ -1,14 +1,13 @@
 <?php
-session_start();
+require_once __DIR__ . '/auth_guard.php';
 require_once 'db.php';
 
-// สมมติว่าตรวจสอบสิทธิ์ Admin แล้ว
-// if (empty($_SESSION['admin_id'])) { header("Location: admin_login.php"); exit(); }
 
 // -------------------------------------------------------------
 // จัดการการลบข้อมูลนักเรียน
 // -------------------------------------------------------------
 if (isset($_GET['delete']) && !empty($_GET['delete'])) {
+    if (!csrf_ok($_GET['t'] ?? '')) { http_response_code(400); exit('CSRF'); }
     $del_id = intval($_GET['delete']);
     $stmt = $conn->prepare("DELETE FROM students WHERE id = ?");
     if ($stmt) {
@@ -121,7 +120,7 @@ $result = $conn->query($query);
             </div>
             <div class="action-btns">
               <a href="admin_students_form.php?id=<?= $row['id'] ?>" class="btn-icon btn-edit"><i class="fas fa-pen"></i></a>
-              <a href="?delete=<?= $row['id'] ?>" class="btn-icon btn-delete" onclick="return confirm('ยืนยันการลบข้อมูลนักเรียนรหัส <?= $row['student_code'] ?>?');"><i class="fas fa-trash"></i></a>
+              <a href="?delete=<?= $row['id'] ?>&t=<?= $_SESSION['csrf_token'] ?>" class="btn-icon btn-delete" onclick="return confirm('ยืนยันการลบข้อมูลนักเรียนรหัส <?= $row['student_code'] ?>?');"><i class="fas fa-trash"></i></a>
             </div>
           </div>
         <?php endwhile; ?>
