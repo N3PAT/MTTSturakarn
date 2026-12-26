@@ -446,7 +446,7 @@ if (isset($conn) && $conn instanceof mysqli) {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'X-API-KEY': 'N4tthap41!nwza'
+            'X-MTTS-Admin': '1'
           },
           body: JSON.stringify({
             target_date: targetDate
@@ -468,7 +468,7 @@ if (isset($conn) && $conn instanceof mysqli) {
 
         const webSent = Number(data.sent_count || 0);
         const expiredRemoved = Number(data.expired_removed || 0);
-        alert(`ส่งแจ้งเตือน PWA สำเร็จ!\n• ส่งสำเร็จ: ${webSent} เครื่อง\n• ลบ Token หมดอายุ: ${expiredRemoved} รายการ`);
+        alert(`ส่งแจ้งเตือน PWA สำเร็จ!\n• ผู้ยังไม่ทำรายการ: ${Number(data.pending_count || 0)} นาย\n• ส่งสำเร็จ: ${webSent} เครื่อง\n• ลบ Token หมดอายุ: ${expiredRemoved} รายการ`);
       } catch (error) {
         console.error('Fetch Error:', error);
         alert(`ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้:\n${error.message}`);
